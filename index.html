@@ -34,11 +34,12 @@
 if('serviceWorker' in navigator){
   // SW本体をBlobで生成・登録
   const swCode = `
-    const CACHE_NAME = 'draw-iq-v12';
+    const CACHE_NAME = 'draw-iq-v13';
     const PRECACHE = [
       './',
       './index.html',
-      './3d.html'
+      './3d.html',
+      './draw-iq-logo.png'
     ];
     const CDN_PATTERNS = [
       'fonts.googleapis.com',

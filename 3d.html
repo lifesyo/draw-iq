@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Draw IQ 3D</title>
-<meta name="claude:search" content="Draw IQで作ったバスケットボールのプレーを、立体の人型選手が走り・ドリブルし・パスやシュートをする3Dアニメーションで再生するビューア。俯瞰・放送風・選手目線のカメラを切り替え、フレーム送りや速度変更ができる。FIBA規格のコートと、骨格のある人体モデルでスクリーン・ハンドオフ・シュート・ディフェンスを再現する。作戦ボードの3D版。">
+<meta name="claude:search" content="Draw IQで作ったバスケットボールのプレーを、立体の人型選手が走り・ドリブルし・パスやシュートをする3Dアニメーションで再生するビューア。俯瞰・放送風・選手目線のカメラを切り替え、フレーム送りや速度変更ができる。NBA風のアリーナ（観客席・LEDボード・ビジョン・光沢床）とFIBA規格のコートで、アニメ調の選手がスクリーン・ハンドオフ・シュート・ディフェンスを再現する。作戦ボードの3D版。">
 <style>
 :root{--bg:#0e1116;--panel:rgba(14,17,22,.82);--line:rgba(255,255,255,.14);--ink:#f3f4f6;--dim:#a3acb9;--acc:#22c55e;--off:#d7332b;--def:#2b55c7}
 *{box-sizing:border-box;min-width:0}
@@ -82,6 +82,7 @@ button.on{background:var(--acc);color:#04210f;border-color:var(--acc);font-weigh
 if(window.parent!==window){ document.getElementById('back').onclick=e=>{ e.preventDefault(); try{ window.parent.postMessage({type:'diq3d-close'}, location.origin); }catch(_){ } }; }
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/objects/Reflector.js"></script>
 <script>
 main: {
 if(!window.THREE){ document.getElementById('title').firstChild.textContent='3Dライブラリを読み込めませんでした（通信を確認してください）'; break main; }
@@ -180,7 +181,7 @@ function makePath(pts){
   }};
 }
 // 加速→巡航→減速（台形速度）
-function trap(u,a){ if(u<=0)return 0; if(u>=1)return 1; const vm=1/(1-a); if(u<a)return vm*u*u/(2*a); if(u>1-a){const w=1-u;return 1-vm*w*w/(2*a);} return vm*(u-a/2); }
+function trap(u,a0,a1){ if(a1==null)a1=a0; if(u<=0)return 0; if(u>=1)return 1; const vm=1/(1-(a0+a1)/2); if(u<a0)return vm*u*u/(2*a0); if(u>1-a1){const w=1-u;return 1-vm*w*w/(2*a1);} return vm*(u-a0/2); }
 
 // =====================================================================
 //  フレーム → セグメント（時間は秒）
@@ -208,12 +209,12 @@ function resultOf(f){
 }
 const SPD={cut:5.0, dribble:4.0, screen:3.4, move:4.4, lerp:4.2};
 const moveDur=(lenM,v)=> lenM<0.05 ? 0 : 0.45 + lenM/v;
-const HOLD=0.5;
+const HOLD=0.2;
 let SEGS=[], TOTAL=0;
 
 function posAtMove(m,tau){
   if(!m.dur) { const p=m.path.f(1); return {x:p.x+(m.off?m.off.x*0:0), z:p.z, u:1}; }
-  const u=clamp((tau-m.t0)/m.dur,0,1), e=trap(u, Math.min(0.45, 0.45/m.dur));
+  const r=Math.min(0.45, 0.45/m.dur), u=clamp((tau-m.t0)/m.dur,0,1), e=trap(u, m.rampIn===0?0:r, m.rampOut===0?0:r);
   const p=m.path.f(e);
   return {x:p.x+(m.off?m.off.x*(1-e):0), z:p.z+(m.off?m.off.z*(1-e):0), u:e};
 }
@@ -238,6 +239,10 @@ function buildSegments(frames){
       if(ent && !ent.isPass && !isAct(ent.arrow.atype)){
         const a=ent.arrow, pw=a.pts.map(q=>M2W(q.x,q.y)), path=makePath(pw);
         m={kind:'arrow', atype:a.atype||'move', path, off:{x:sw.x-pw[0].x, z:sw.z-pw[0].z}, lenM:path.len};
+        if(m.atype==='screen'){ const lp=a.pts[a.pts.length-1], pp=a.pts[a.pts.length-2]||a.pts[0];
+          const ang = a._screenAngle!==undefined ? a._screenAngle : Math.atan2(lp.y-pp.y,lp.x-pp.x);
+          const w0=M2W(lp.x,lp.y), w1=M2W(lp.x+Math.cos(ang)*10,lp.y+Math.sin(ang)*10);
+          m.screenAngleW=Math.atan2(w1.x-w0.x,w1.z-w0.z); }
       } else {
         const tw=M2W(toP.x,toP.y);
         m={kind:'lerp', path:makePath([sw,tw]), lenM:Math.hypot(tw.x-sw.x,tw.z-sw.z)};
@@ -262,7 +267,7 @@ function buildSegments(frames){
     Object.entries(moves).filter(([id,m])=>m.kind==='arrow'&&m.atype==='screen').forEach(([id,m])=>{
       const sp=posAtMove(m,m.t1), me=from.players.find(q=>String(q.id)===id); let best=null,bd=Infinity;
       from.players.filter(q=>q.type==='defense'&&String(q.num)!==String(me&&me.num)).forEach(q=>{ const qp=posAtMove(moves[String(q.id)],m.t1); const d=Math.hypot(qp.x-sp.x,qp.z-sp.z); if(d<bd){bd=d;best=qp;} });
-      m.screenFace = best ? Math.atan2(best.x-sp.x,best.z-sp.z) : 0; prevScreen[id]=m.screenFace;
+      m.screenFace = m.screenAngleW!=null ? m.screenAngleW : (best ? Math.atan2(best.x-sp.x,best.z-sp.z) : 0); prevScreen[id]=m.screenFace;
     });
     // ---- パス・DHO・シュート ----
     const holder0=from.players.find(p=>p.hasBall); let cur=holder0?String(holder0.id):null;
@@ -308,6 +313,12 @@ function buildSegments(frames){
     seg.endHolder=cur;
     SEGS.push(seg); TOTAL+=dur;
   }
+  // 次のフレームでも続けて動く選手は、フレームの境目で止まらずにそのまま動き続ける
+  for(let i=0;i<SEGS.length-1;i++){ const A=SEGS[i], Bn=SEGS[i+1];
+    Object.entries(A.moves).forEach(([id,m])=>{ const nx=Bn.moves[id]; if(!nx||m.bench) return;
+      const isScr=m.kind==='arrow'&&m.atype==='screen';
+      if(!isScr && m.dur>0 && m.lenM>0.3 && nx.dur>0 && nx.lenM>0.3 && nx.t0<0.05 && !nx.holdScreen){ m.t1=A.dur; m.dur=m.t1-m.t0; m.rampOut=0; nx.rampIn=0; }
+    }); }
 }
 function segAt(t){ let s=SEGS[0]; for(const g of SEGS){ if(t>=g.start) s=g; } return s; }
 
@@ -316,129 +327,245 @@ function segAt(t){ let s=SEGS[0]; for(const g of SEGS){ if(t>=g.start) s=g; } re
 // =====================================================================
 const stage=$('#stage');
 const renderer=new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+renderer.setPixelRatio(Math.min(devicePixelRatio||1, innerWidth<900?1.5:2));
 renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.outputEncoding=THREE.sRGBEncoding;
 renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.05;
 stage.appendChild(renderer.domElement);
 const scene=new THREE.Scene();
-scene.background=new THREE.Color(0x15181e);
-scene.fog=new THREE.Fog(0x15181e,45,95);
-const camera=new THREE.PerspectiveCamera(50,1,0.05,200);
-scene.add(new THREE.HemisphereLight(0xfff6e8,0x40301f,0.7));
-const sun=new THREE.DirectionalLight(0xffffff,0.95);
+scene.background=new THREE.Color(0x04060c);
+scene.fog=new THREE.Fog(0x04060c,60,140);
+const camera=new THREE.PerspectiveCamera(50,1,0.05,300);
+// 会場照明：アリーナは暗く、コートだけを強いライトで照らす
+scene.add(new THREE.HemisphereLight(0xdfe6ff,0x1a1208,0.42));
+const sun=new THREE.DirectionalLight(0xffffff,0.7);
 sun.position.set(-6,24,8); sun.castShadow=true; sun.shadow.mapSize.set(innerWidth<900?1024:2048,innerWidth<900?1024:2048); sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.02;
 Object.assign(sun.shadow.camera,{left:-17,right:17,top:20,bottom:-20,near:2,far:60});
 scene.add(sun); scene.add(sun.target);
-const fill=new THREE.DirectionalLight(0xdfe8ff,0.35); fill.position.set(10,12,-10); scene.add(fill);
+const courtLight=new THREE.SpotLight(0xfff3e2,0.95,0,0.62,0.6,1); courtLight.position.set(0,32,0); courtLight.target.position.set(0,0,0); scene.add(courtLight); scene.add(courtLight.target);
+const fill=new THREE.DirectionalLight(0xc8d6ff,0.22); fill.position.set(10,12,-10); scene.add(fill);
+const ARENA={mirror:null,floorMat:null,ribbons:[],t:0};
+// 環境マップ（肌・布・ボールの自然な反射）：暗いアリーナ＋天井ライト＋木の床
+{ const pm=new THREE.PMREMGenerator(renderer), es=new THREE.Scene();
+  es.add(new THREE.Mesh(new THREE.SphereGeometry(40,32,16),new THREE.MeshBasicMaterial({color:0x1a1d26,side:THREE.BackSide})));
+  const fl=new THREE.Mesh(new THREE.PlaneGeometry(80,80),new THREE.MeshBasicMaterial({color:0x8a6236})); fl.rotation.x=-Math.PI/2; fl.position.y=-2; es.add(fl);
+  for(let i=0;i<8;i++){ const l=new THREE.Mesh(new THREE.PlaneGeometry(6,6),new THREE.MeshBasicMaterial({color:0xffffff,side:THREE.DoubleSide})); l.position.set(Math.cos(i/8*Math.PI*2)*10,18,Math.sin(i/8*Math.PI*2)*10); l.rotation.x=Math.PI/2; es.add(l); }
+  const top=new THREE.Mesh(new THREE.PlaneGeometry(14,14),new THREE.MeshBasicMaterial({color:0xfff4e0,side:THREE.DoubleSide})); top.position.y=20; top.rotation.x=Math.PI/2; es.add(top);
+  scene.environment=pm.fromScene(es,0.03).texture; pm.dispose(); }
 
-// ---------- FIBA規格コート ----------
-function buildCourt(){
-  const g=new THREE.Group();
-  const S=64, W=19, L=32;                 // 64px/m、コート28×15 + 周囲2m
+// =====================================================================
+//  会場（NBA風アリーナ）＋ FIBA規格コート
+// =====================================================================
+const BRAND='DRAW IQ';
+const LOGO=new Image(); LOGO.src='draw-iq-logo.png';
+const logoReady=new Promise(res=>{ LOGO.onload=()=>res(true); LOGO.onerror=()=>res(false); setTimeout(()=>res(false),4000); });
+const logoOK=()=>LOGO.complete&&LOGO.naturalWidth>0;
+function drawLogo(c,x,y,size,rot=0){ if(!logoOK()) return false; c.save(); c.translate(x,y); c.rotate(rot); c.drawImage(LOGO,-size/2,-size/2,size,size); c.restore(); return true; }
+const ARENA_COL={paint:'#13306e', apron:'#0b1733', accent:'#e8b230', led:'#1e66ff'};
+function txtCanvas(w,h,draw){ const c=document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'),w,h); const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; t.anisotropy=4; return t; }
+
+// ---------- 床（メープル＋FIBAライン＋ロゴ） ----------
+function courtTexture(){
+  const S=64, W=19, L=32;
   const cv=document.createElement('canvas'); cv.width=W*S; cv.height=L*S;
   const c=cv.getContext('2d');
   const X=x=>(x+W/2)*S, Z=z=>(z+L/2)*S;
-  // 床（メープル）
-  for(let x=-W/2;x<W/2;x+=0.07){ let z=-L/2-((x*137)%1.7); while(z<L/2){ const len=0.9+((x*31+z*7)%1+1)%1*1.6; const l=63+(((x*53+z*17)%7+7)%7)*0.9; c.fillStyle=`hsl(33,48%,${l}%)`; c.fillRect(X(x),Z(z),0.07*S+0.5,len*S); c.fillStyle='rgba(110,70,30,.25)'; c.fillRect(X(x),Z(z),0.07*S,1); z+=len; } }
-  // 周囲2mの境界エリア
-  const lane='#1e3f7a';
-  c.fillStyle=lane; c.fillRect(0,0,cv.width,Z(-14)); c.fillRect(0,Z(14),cv.width,cv.height-Z(14)); c.fillRect(0,Z(-14),X(-7.5),Z(14)-Z(-14)); c.fillRect(X(7.5),Z(-14),cv.width-X(7.5),Z(14)-Z(-14));
-  const LW=0.05;
-  c.strokeStyle='#ffffff'; c.fillStyle='#ffffff'; c.lineWidth=LW*S;
-  const line=(x1,z1,x2,z2)=>{ c.beginPath(); c.moveTo(X(x1),Z(z1)); c.lineTo(X(x2),Z(z2)); c.stroke(); };
-  const arc=(x,z,r,a0,a1,ccw)=>{ c.beginPath(); c.arc(X(x),Z(z),r*S,a0,a1,ccw); c.stroke(); };
+  // メープルの床板（幅57mm）＋木目
+  for(let x=-W/2;x<W/2;x+=0.057){ let z=-L/2-((x*137)%1.9); while(z<L/2){ const len=1.2+(((x*31+z*7)%1)+1)%1*2.2; const l=60+(((x*53+z*17)%9+9)%9)*0.8; c.fillStyle=`hsl(32,${52+((x*7)%6)}%,${l}%)`; c.fillRect(X(x),Z(z),0.057*S+0.6,len*S); c.fillStyle='rgba(120,75,30,.22)'; c.fillRect(X(x),Z(z),0.057*S,1.2); z+=len; } }
+  for(let i=0;i<9000;i++){ c.fillStyle=`rgba(140,90,40,${Math.random()*0.05})`; c.fillRect(Math.random()*cv.width,Math.random()*cv.height,1.5,8+Math.random()*30); }
+  // 3Pラインの内側は少し濃いステイン（NBAコート風）
+  // 境界エリア（2m）：濃紺に塗装
+  c.fillStyle=ARENA_COL.apron;
+  c.fillRect(0,0,cv.width,Z(-14)); c.fillRect(0,Z(14),cv.width,cv.height-Z(14)); c.fillRect(0,Z(-14),X(-7.5),Z(14)-Z(-14)); c.fillRect(X(7.5),Z(-14),cv.width-X(7.5),Z(14)-Z(-14));
+  // 境界エリアのロゴ文字
+  c.save(); c.fillStyle='rgba(255,255,255,.92)'; c.font=`900 ${1.05*S}px "Arial Black",Arial,sans-serif`; c.textAlign='center'; c.textBaseline='middle';
+  if(!drawLogo(c,X(0),Z(-15),1.85*S)) c.fillText(BRAND,X(0),Z(-15));
+  if(!drawLogo(c,X(0),Z(15),1.85*S,Math.PI)){ c.save(); c.translate(X(0),Z(15)); c.rotate(Math.PI); c.fillText(BRAND,0,0); c.restore(); }
+  c.font=`900 ${0.8*S}px "Arial Black",Arial,sans-serif`;
+  for(const zz of [-7,7]){ drawLogo(c,X(8.5),Z(zz),1.7*S,-Math.PI/2); c.save(); c.translate(X(-8.5),Z(zz)); c.rotate(Math.PI/2); c.fillStyle=ARENA_COL.accent; c.fillText(BRAND,0,0); c.restore(); }
+  c.restore();
+  const LW=0.05, paint=ARENA_COL.paint;
   const rect=(x1,z1,x2,z2)=>c.fillRect(X(Math.min(x1,x2)),Z(Math.min(z1,z2)),Math.abs(x2-x1)*S,Math.abs(z2-z1)*S);
-  // センターサークル（塗り：制限区域と同色）
-  const paint='#2a56a8';
+  const arc=(x,z,r,a0,a1,ccw)=>{ c.beginPath(); c.arc(X(x),Z(z),r*S,a0,a1,ccw); c.stroke(); };
+  const line=(x1,z1,x2,z2)=>{ c.beginPath(); c.moveTo(X(x1),Z(z1)); c.lineTo(X(x2),Z(z2)); c.stroke(); };
+  // 制限区域・センターサークルの塗り（同色）
+  for(const dir of [1,-1]){ const e=-14*dir; const gr=c.createLinearGradient(0,Z(e),0,Z(e+dir*5.8)); gr.addColorStop(0,'#0f2658'); gr.addColorStop(1,paint); c.fillStyle=gr; rect(-2.45,e,2.45,e+dir*5.8); }
   c.fillStyle=paint; c.beginPath(); c.arc(X(0),Z(0),1.8*S,0,Math.PI*2); c.fill();
-  for(const dir of [1,-1]){ const e=-14*dir; c.fillStyle=paint; rect(-2.45,e,2.45,e+dir*5.8); }
-  c.fillStyle='#ffffff';
-  // 境界線（コートの外側に5cm）
+  // センターロゴ
+  c.strokeStyle=ARENA_COL.accent; c.lineWidth=0.06*S; c.beginPath(); c.arc(X(0),Z(0),1.45*S,0,Math.PI*2); c.stroke();
+  if(!drawLogo(c,X(0),Z(0),2.75*S)){ c.fillStyle='#ffffff'; c.font=`italic 900 ${1.25*S}px "Arial Black",Arial,sans-serif`; c.textAlign='center'; c.textBaseline='middle'; c.fillText('IQ',X(0),Z(0.08)); }
+  // ライン（白・5cm）
+  c.strokeStyle='#ffffff'; c.fillStyle='#ffffff'; c.lineWidth=LW*S;
   rect(-7.5-LW,-14-LW,7.5+LW,-14); rect(-7.5-LW,14,7.5+LW,14+LW); rect(-7.5-LW,-14,-7.5,14); rect(7.5,-14,7.5+LW,14);
-  // センターライン（両サイドラインの外に0.15m）
   rect(-7.65,-LW/2,7.65,LW/2);
   arc(0,0,1.8-LW/2,0,Math.PI*2);
-  // スローインライン（スコアラーズテーブルの反対側、エンドラインから8.325m）
   for(const dir of [1,-1]){ const z=-14*dir+dir*8.325; rect(7.5+LW,z,7.5+LW+0.15,z-dir*LW); }
   for(const dir of [1,-1]){
     const e=-14*dir, bz=e+dir*1.575;
-    // 制限区域（外側エッジがエンドライン中点から2.45m）
     rect(-2.45,e,-2.45+LW,e+dir*5.8); rect(2.45-LW,e,2.45,e+dir*5.8);
-    // フリースローライン（遠い側のエッジが5.8m、制限区域の幅まで延長）
     rect(-2.45,e+dir*5.8,2.45,e+dir*(5.8-LW));
-    // フリースローサークル（半径1.8m外側エッジ、コート側の半円）
     const fz=e+dir*(5.8-LW/2);
     if(dir>0) arc(0,fz,1.8-LW/2,0,Math.PI,false); else arc(0,fz,1.8-LW/2,Math.PI,0,false);
-    // リバウンドポジション（制限区域の外側、1.75m・0.85m・ニュートラルゾーン0.40m・0.85m・0.85m）
-    for(const sx of [-1,1]){
-      const xo=sx*2.45, xw=sx*(2.45+0.10);
-      const mark=d=>rect(xo,e+dir*d,xw,e+dir*(d+LW));
-      mark(1.75); rect(xo,e+dir*(1.75+LW+0.85),xw,e+dir*(1.75+LW+0.85+0.40)); mark(1.75+LW+0.85+0.40+0.85); mark(1.75+LW+0.85+0.40+0.85+LW+0.85);
-    }
-    // 3ポイントライン（サイドラインから0.9m、半径6.75m外側エッジ）
+    for(const sx of [-1,1]){ const xo=sx*2.45, xw=sx*(2.45+0.10); const mark=d=>rect(xo,e+dir*d,xw,e+dir*(d+LW));
+      mark(1.75); rect(xo,e+dir*(1.75+LW+0.85),xw,e+dir*(1.75+LW+0.85+0.40)); mark(1.75+LW+0.85+0.40+0.85); mark(1.75+LW+0.85+0.40+0.85+LW+0.85); }
     const r3=6.75-LW/2, xs=7.5-0.9-LW/2, dz=Math.sqrt(r3*r3-xs*xs);
-    c.beginPath(); c.moveTo(X(-xs),Z(e)); c.lineTo(X(-xs),Z(bz+dir*dz));
-    const a0=Math.atan2(dir*dz,-xs), a1=Math.atan2(dir*dz,xs);
-    c.arc(X(0),Z(bz),r3*S,a0,a1,dir>0); c.lineTo(X(xs),Z(e)); c.stroke();
-    // ノーチャージセミサークル（内側半径1.25m＋0.375mの平行線、エンドラインから1.2mで終わる）
+    c.beginPath(); c.moveTo(X(-xs),Z(e)); c.lineTo(X(-xs),Z(bz+dir*dz)); c.arc(X(0),Z(bz),r3*S,Math.atan2(dir*dz,-xs),Math.atan2(dir*dz,xs),dir>0); c.lineTo(X(xs),Z(e)); c.stroke();
     const rn=1.25+LW/2;
     if(dir>0) arc(0,bz,rn,0,Math.PI,false); else arc(0,bz,rn,Math.PI,0,false);
     line(-rn,bz,-rn,e+dir*1.2); line(rn,bz,rn,e+dir*1.2);
   }
   const tex=new THREE.CanvasTexture(cv); tex.encoding=THREE.sRGBEncoding; tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
-  const floor=new THREE.Mesh(new THREE.PlaneGeometry(W,L), new THREE.MeshStandardMaterial({map:tex,roughness:.42,metalness:0}));
-  floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; g.add(floor);
-  // 体育館
-  const apron=new THREE.Mesh(new THREE.PlaneGeometry(40,52), new THREE.MeshStandardMaterial({color:0x5b4129,roughness:.85}));
-  apron.rotation.x=-Math.PI/2; apron.position.y=-0.005; apron.receiveShadow=true; g.add(apron);
-  const wallM=new THREE.MeshStandardMaterial({color:0x2f3540,roughness:.95}), bandM=new THREE.MeshStandardMaterial({color:0x1d3a7a,roughness:.8});
-  [[0,-26,0,40],[0,26,Math.PI,40],[-20,0,Math.PI/2,52],[20,0,-Math.PI/2,52]].forEach(([x,z,r,len])=>{
-    const w=new THREE.Mesh(new THREE.PlaneGeometry(len,12),wallM); w.position.set(x,6,z); w.rotation.y=r; g.add(w);
-    const b=new THREE.Mesh(new THREE.PlaneGeometry(len,1.1),bandM); b.position.set(x*0.998,1.2,z*0.998); b.rotation.y=r; g.add(b);
+  return tex;
+}
+// LED用の文字テクスチャ（横に流れる）
+function ledTex(items,w=2048,h=128,bg='#050a18'){
+  const t=txtCanvas(w,h,(g,W,H)=>{ g.fillStyle=bg; g.fillRect(0,0,W,H);
+    const seg=W/items.length; items.forEach((it,i)=>{ const gr=g.createLinearGradient(i*seg,0,(i+1)*seg,0); gr.addColorStop(0,it.c1); gr.addColorStop(1,it.c2); g.fillStyle=gr; g.fillRect(i*seg+4,6,seg-8,H-12);
+      if(it.logo && drawLogo(g,i*seg+seg/2,H/2,H*0.95)) return;
+      g.fillStyle='#ffffff'; g.font=`900 ${H*0.5}px "Arial Black",Arial,sans-serif`; g.textAlign='center'; g.textBaseline='middle'; g.fillText(it.t,i*seg+seg/2,H/2+2); });
+    for(let x=0;x<W;x+=4){ g.fillStyle='rgba(0,0,0,.18)'; g.fillRect(x,0,1,H); } });
+  t.wrapS=THREE.RepeatWrapping; return t;
+}
+const LED_ITEMS=[{t:BRAND,c1:'#140c06',c2:'#2a1608',logo:true},{t:BRAND,c1:'#0b3cff',c2:'#00b3ff'},{t:'DEFENSE!',c1:'#c8102e',c2:'#ff5a36'},{t:'BASKETBALL IQ',c1:'#111827',c2:'#334155'},{t:'3D VIEW',c1:'#e8b230',c2:'#ff8a00'},{t:BRAND,c1:'#6d28d9',c2:'#0b3cff'},{t:'LET\'S GO!',c1:'#c8102e',c2:'#7f1d1d'}];
+
+function buildArena(){
+  const g=new THREE.Group();
+  const W=19, L=32;
+  // --- 床（光沢＋映り込み） ---
+  const floorMat=new THREE.MeshStandardMaterial({map:courtTexture(),roughness:0.3,metalness:0});
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(W,L),floorMat); floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; g.add(floor);
+  ARENA.floorMat=floorMat;
+  if(THREE.Reflector){
+    try{
+      const pr=Math.min(devicePixelRatio||1,1.5), k=innerWidth<900?0.35:0.5;
+      const mirror=new THREE.Reflector(new THREE.PlaneGeometry(W,L),{textureWidth:Math.round(innerWidth*pr*k),textureHeight:Math.round(innerHeight*pr*k),color:0x50555e,clipBias:0.003});
+      mirror.rotation.x=-Math.PI/2; mirror.position.y=-0.004; g.add(mirror); ARENA.mirror=mirror;
+      floorMat.transparent=true; floorMat.opacity=0.9;
+    }catch(e){ console.warn('reflector off',e); }
+  }
+  const outer=new THREE.Mesh(new THREE.PlaneGeometry(80,90),new THREE.MeshStandardMaterial({color:0x0a0f1c,roughness:.6})); outer.rotation.x=-Math.PI/2; outer.position.y=-0.01; outer.receiveShadow=true; g.add(outer);
+  // --- 観客席（すり鉢状）と観客 ---
+  const R=18, rise=0.46, run=0.86;
+  const standM=new THREE.MeshLambertMaterial({color:0x151a26});
+  const steps=new THREE.InstancedMesh(new THREE.BoxGeometry(1,1,1),standM,4*R+8);
+  const m4=new THREE.Matrix4(), q=new Qt(), sc=new V3(), ps=new V3();
+  let si=0;
+  const sides=[ // [内側の位置, 長さ方向, 法線（コート向き）]
+    {ax:'x',sgn:1,inner:13.0,len:44},{ax:'x',sgn:-1,inner:13.5,len:44},{ax:'z',sgn:1,inner:20.5,len:30},{ax:'z',sgn:-1,inner:20.5,len:30}];
+  const seats=[];
+  sides.forEach(sd=>{
+    for(let r=0;r<R;r++){
+      const d=sd.inner+r*run, top=0.7+r*rise, len=sd.len+r*run*2;
+      if(sd.ax==='x'){ ps.set(sd.sgn*(d+run/2),top/2,0); sc.set(run,top,len); } else { ps.set(0,top/2,sd.sgn*(d+run/2)); sc.set(len,top,run); }
+      m4.compose(ps,q.set(0,0,0,1),sc); steps.setMatrixAt(si++,m4);
+      if(r===6) ARENA.ribbonRow={top,d};
+      // 座席（0.6m間隔）
+      for(let u=-len/2+0.4;u<len/2-0.4;u+=0.6){
+        if(Math.random()<0.1) continue;
+        const pxz = sd.ax==='x' ? {x:sd.sgn*(d+run*0.55), z:u} : {x:u, z:sd.sgn*(d+run*0.55)};
+        seats.push({x:pxz.x, y:top, z:pxz.z, yaw: sd.ax==='x' ? (sd.sgn>0?-Math.PI/2:Math.PI/2) : (sd.sgn>0?Math.PI:0)});
+      }
+    }
   });
-  // ベンチ（サイドライン外側2m以上）
-  const benchM=new THREE.MeshStandardMaterial({color:0x2b2f36,roughness:.7});
-  for(const sz of [-1,1]){ const b=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.45,6),benchM); b.position.set(-7.5-2.6,0.225,sz*7.5); b.castShadow=true; g.add(b); }
-  const table=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.8,5),new THREE.MeshStandardMaterial({color:0x14284f,roughness:.6})); table.position.set(-7.5-2.5,0.4,0); g.add(table);
+  steps.count=si; g.add(steps);
+  // コートサイド席（ベンチの反対側）
+  for(let row=0;row<3;row++) for(let z=-12;z<=12;z+=0.62){ if(Math.random()<0.08) continue; seats.push({x:7.5+2.4+row*0.75,y:0.05+row*0.25,z,yaw:-Math.PI/2,courtside:true}); }
+  const NB=seats.length;
+  const bodyG=new THREE.CylinderGeometry(0.17,0.22,0.62,8); bodyG.scale(1,1,0.75); bodyG.translate(0,0.55,0);
+  const headG=new THREE.SphereGeometry(0.115,8,6); headG.translate(0,1.0,0);
+  const crowdM=new THREE.MeshLambertMaterial({color:0xffffff}), headM=new THREE.MeshLambertMaterial({color:0xffffff});
+  const bodies=new THREE.InstancedMesh(bodyG,crowdM,NB), heads=new THREE.InstancedMesh(headG,headM,NB);
+  const shirt=['#c8102e','#c8102e','#ffffff','#0b2a6f','#111827','#e8b230','#c8102e','#374151','#f3f4f6','#1d4ed8'];
+  const skins=['#e9b994','#c98d64','#8d5a3b','#f1c8a6','#5a3a28'];
+  const col=new THREE.Color();
+  seats.forEach((s,i)=>{ m4.compose(ps.set(s.x,s.y,s.z),q.setFromAxisAngle(new V3(0,1,0),s.yaw+(Math.random()-0.5)*0.4),sc.set(1,0.9+Math.random()*0.2,1)); bodies.setMatrixAt(i,m4); heads.setMatrixAt(i,m4);
+    const k=s.courtside?0.7:0.28+0.2*Math.random(); col.set(shirt[(Math.random()*shirt.length)|0]).multiplyScalar(k); bodies.setColorAt(i,col);
+    col.set(skins[(Math.random()*skins.length)|0]).multiplyScalar(k*1.05); heads.setColorAt(i,col); });
+  g.add(bodies); g.add(heads); ARENA.crowd={bodies,seats,base:seats.map(s=>s.y)};
+  // --- LEDリボンボード（観客席の中段をぐるっと一周） ---
+  const rr=ARENA.ribbonRow;
+  sides.forEach((sd,i)=>{
+    const len=sd.len+6*run*2, tex=ledTex(LED_ITEMS); tex.repeat.set(len/24,1);
+    const m=new THREE.Mesh(new THREE.PlaneGeometry(len,0.9),new THREE.MeshBasicMaterial({map:tex,toneMapped:false}));
+    const d=sd.inner+6*run-0.02;
+    if(sd.ax==='x'){ m.position.set(sd.sgn*d,rr.top-0.45,0); m.rotation.y=sd.sgn>0?-Math.PI/2:Math.PI/2; } else { m.position.set(0,rr.top-0.45,sd.sgn*d); m.rotation.y=sd.sgn>0?Math.PI:0; }
+    g.add(m); ARENA.ribbons.push(tex);
+  });
+  // --- ベースラインのLEDボード ---
+  for(const sgn of [1,-1]){ const tex=ledTex(LED_ITEMS.slice(0,3),1536,128); tex.repeat.set(0.6,1); ARENA.ribbons.push(tex);
+    const box=new THREE.Mesh(new THREE.BoxGeometry(13,0.9,0.3),[0,0,0,0,0,0].map((_,k)=>k===(sgn>0?5:4)?new THREE.MeshBasicMaterial({map:tex,toneMapped:false}):new THREE.MeshLambertMaterial({color:0x0b0f1a})));
+    box.position.set(0,0.45,sgn*(14+4.2)); g.add(box); }
+  // --- スコアラーズテーブル（LED前面）・ベンチ ---
+  { const tex=ledTex([{t:BRAND,c1:'#0b3cff',c2:'#00b3ff'},{t:'HOME',c1:'#c8102e',c2:'#ff5a36'},{t:'AWAY',c1:'#0b2a6f',c2:'#1d4ed8'}],1536,128); tex.repeat.set(0.5,1); ARENA.ribbons.push(tex);
+    const mats=[new THREE.MeshBasicMaterial({map:tex,toneMapped:false}),new THREE.MeshLambertMaterial({color:0x0b0f1a}),new THREE.MeshLambertMaterial({color:0x1b2232}),new THREE.MeshLambertMaterial({color:0x0b0f1a}),new THREE.MeshLambertMaterial({color:0x0b0f1a}),new THREE.MeshLambertMaterial({color:0x0b0f1a})];
+    const t=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.85,7),mats); t.position.set(-7.5-2.3,0.425,0); g.add(t); }
+  const chairG=new THREE.BoxGeometry(0.5,0.08,0.5), backG=new THREE.BoxGeometry(0.5,0.6,0.08);
+  const chairs=new THREE.InstancedMesh(chairG,new THREE.MeshLambertMaterial({color:0x1b2232}),40), backs=new THREE.InstancedMesh(backG,new THREE.MeshLambertMaterial({color:0x1b2232}),40);
+  let ci=0; for(const sz of [-1,1]) for(let k=0;k<10;k++){ const z=sz*(4.5+k*0.7); m4.compose(ps.set(-7.5-3.0,0.45,z),q.set(0,0,0,1),sc.set(1,1,1)); chairs.setMatrixAt(ci,m4); m4.compose(ps.set(-7.5-3.27,0.75,z),q.setFromAxisAngle(new V3(0,1,0),Math.PI/2),sc.set(1,1,1)); backs.setMatrixAt(ci,m4); ci++; }
+  chairs.count=backs.count=ci; g.add(chairs); g.add(backs);
+  // --- センターハングのビジョン ---
+  const jb=new THREE.Group(); jb.position.set(0,15.5,0);
+  jb.add(new THREE.Mesh(new THREE.BoxGeometry(7.4,4.4,5.4),new THREE.MeshLambertMaterial({color:0x07090f})));
+  const scr=(w,h)=>txtCanvas(1024,Math.round(1024*h/w),(c,Wc,Hc)=>{ const gr=c.createLinearGradient(0,0,0,Hc); gr.addColorStop(0,'#0b1a44'); gr.addColorStop(1,'#020611'); c.fillStyle=gr; c.fillRect(0,0,Wc,Hc);
+    c.textAlign='center'; c.textBaseline='middle';
+    if(!drawLogo(c,Wc/2,Hc*0.42,Hc*0.72)){ c.fillStyle='#ffffff'; c.font=`italic 900 ${Hc*0.34}px "Arial Black",Arial,sans-serif`; c.fillText(BRAND,Wc/2,Hc*0.38); }
+    c.fillStyle=ARENA_COL.accent; c.font=`900 ${Hc*0.09}px Arial,sans-serif`; c.fillText('3D PLAY VIEWER',Wc/2,Hc*0.84);
+    c.fillStyle='rgba(30,102,255,.9)'; c.fillRect(0,Hc*0.86,Wc,Hc*0.06); });
+  [[0,0,2.71,0,7.2,4.2],[0,0,-2.71,Math.PI,7.2,4.2],[3.71,0,0,Math.PI/2,5.2,4.2],[-3.71,0,0,-Math.PI/2,5.2,4.2]].forEach(([x,y,z,ry,w,h])=>{ const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:scr(w,h),toneMapped:false})); m.position.set(x,y,z); m.rotation.y=ry; jb.add(m); });
+  const ring=new THREE.Mesh(new THREE.CylinderGeometry(4.6,4.6,0.5,48,1,true),new THREE.MeshBasicMaterial({color:0x1e66ff,side:THREE.DoubleSide,toneMapped:false})); ring.position.y=-2.6; jb.add(ring);
+  const ring2=new THREE.Mesh(new THREE.CylinderGeometry(4.6,4.6,0.14,48,1,true),new THREE.MeshBasicMaterial({color:0xe8b230,side:THREE.DoubleSide,toneMapped:false})); ring2.position.y=2.4; jb.add(ring2);
+  g.add(jb);
+  // --- 天井の照明リグと光の筋 ---
+  const lampG=new THREE.SphereGeometry(0.22,10,8), lampM=new THREE.MeshBasicMaterial({color:0xfff6dd,toneMapped:false});
+  const lamps=new THREE.InstancedMesh(lampG,lampM,60); let li=0;
+  for(const x of [-9,-3,3,9]) for(let z=-16;z<=16;z+=2.3){ m4.compose(ps.set(x,27,z),q.set(0,0,0,1),sc.set(1,1,1)); lamps.setMatrixAt(li++,m4); if(li>=60)break; }
+  lamps.count=li; g.add(lamps);
+  const truss=new THREE.MeshLambertMaterial({color:0x0b0d14});
+  for(const x of [-9,-3,3,9]){ const b=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,36),truss); b.position.set(x,27.4,0); g.add(b); }
+  const beamM=new THREE.MeshBasicMaterial({color:0xfff0d0,transparent:true,opacity:0.022,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+  [[-9,-10],[9,-10],[-9,10],[9,10],[-3,-14],[3,-14],[-3,14],[3,14]].forEach(([x,z])=>{
+    const tgt=new V3(x*0.25,0,z*0.55), src=new V3(x,27,z), dir=tgt.clone().sub(src), h=dir.length();
+    const cone=new THREE.Mesh(new THREE.CylinderGeometry(0.25,3.2,h,24,1,true),beamM);
+    cone.position.copy(src).add(tgt).multiplyScalar(0.5); cone.quaternion.setFromUnitVectors(new V3(0,1,0),dir.clone().negate().normalize()); g.add(cone);
+  });
   BASKETS.forEach(b=>g.add(buildHoop(b)));
   return g;
 }
-// ---------- FIBA規格ゴール ----------
+
+// ---------- FIBA規格ゴール（NBA風の支柱・LEDパッド） ----------
 function buildHoop(b){
-  const g=new THREE.Group(), dir=b.dir, e=-14*dir;           // エンドライン内側の z
-  const face=e+dir*1.20;                                       // ボード前面（エンドラインから1.2m）
-  const glass=new THREE.MeshPhysicalMaterial({color:0xffffff,transparent:true,opacity:.22,roughness:.05,metalness:0,clearcoat:1});
-  const white=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.4});
-  const orange=new THREE.MeshStandardMaterial({color:0xe8590c,roughness:.35,metalness:.55});
-  const padM=new THREE.MeshStandardMaterial({color:0x1d3a7a,roughness:.8});
-  const steel=new THREE.MeshStandardMaterial({color:0x3a3f47,roughness:.5,metalness:.5});
+  const g=new THREE.Group(), dir=b.dir, e=-14*dir;
+  const face=e+dir*1.20;
+  const glass=new THREE.MeshPhysicalMaterial({color:0xffffff,transparent:true,opacity:.18,roughness:.03,metalness:0,clearcoat:1});
+  const white=new THREE.MeshBasicMaterial({color:0xffffff});
+  const orange=new THREE.MeshStandardMaterial({color:0xff5a0a,roughness:.3,metalness:.6});
+  const padM=new THREE.MeshStandardMaterial({color:0x0b1733,roughness:.7});
+  const steel=new THREE.MeshStandardMaterial({color:0x2a2f38,roughness:.4,metalness:.7});
   const bw=1.80,bh=1.05,bt=0.0125, by0=2.90;
   const board=new THREE.Mesh(new THREE.BoxGeometry(bw,bh,bt),glass); board.position.set(0,by0+bh/2,face-dir*bt/2); g.add(board);
-  // 外枠（白50mm）と内側の長方形（外寸590×450mm、下辺の上端がリング上端と同じ高さ）
   const bar=(w,h,x,y)=>{ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,0.004),white); m.position.set(x,y,face+dir*0.002); g.add(m); };
   bar(bw,0.05,0,by0+bh-0.025); bar(bw,0.05,0,by0+0.025); bar(0.05,bh,-bw/2+0.025,by0+bh/2); bar(0.05,bh,bw/2-0.025,by0+bh/2);
-  const ry=3.05; bar(0.59,0.05,0,ry-0.025); bar(0.59,0.05,0,ry-0.025+0.45-0.05+0.0); bar(0.05,0.45,-0.295+0.025,ry-0.05+0.225); bar(0.05,0.45,0.295-0.025,ry-0.05+0.225);
-  // ボード下端パッド
+  const ry=3.05; bar(0.59,0.05,0,ry-0.025); bar(0.59,0.05,0,ry-0.025+0.40); bar(0.05,0.45,-0.295+0.025,ry-0.05+0.225); bar(0.05,0.45,0.295-0.025,ry-0.05+0.225);
   const pad=new THREE.Mesh(new THREE.BoxGeometry(bw+0.05,0.05,0.06),padM); pad.position.set(0,by0-0.025,face-dir*0.02); g.add(pad);
-  // リング（内径450mm、鋼棒18mm、上端3.05m、ボード前面からリング内側まで151mm）
+  const frame=new THREE.Mesh(new THREE.BoxGeometry(bw+0.04,0.04,0.05),steel); frame.position.set(0,by0+bh+0.02,face-dir*0.03); g.add(frame);
   const rc=face+dir*(0.151+0.225);
-  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.225+0.009,0.009,10,48),orange); ring.rotation.x=Math.PI/2; ring.position.set(0,ry-0.009,rc); ring.castShadow=true; g.add(ring);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.234,0.009,10,48),orange); ring.rotation.x=Math.PI/2; ring.position.set(0,ry-0.009,rc); ring.castShadow=true; g.add(ring);
   const brk=new THREE.Mesh(new THREE.BoxGeometry(0.14,0.06,0.16),orange); brk.position.set(0,ry-0.04,face+dir*0.08); g.add(brk);
-  // ネット（12ループ、長さ0.42m）
   const net=[], loops=12, rows=6, nl=0.42;
   const np=(j,i)=>{ const t=i/rows, r=lerp(0.234,0.15,Math.pow(t,0.8)), a=(j+(i%2)*0.5)/loops*Math.PI*2; return new V3(Math.cos(a)*r, ry-0.01-t*nl, rc+Math.sin(a)*r); };
   for(let i=0;i<rows;i++) for(let j=0;j<loops;j++){ const p=np(j,i); net.push(p, np(j+((i%2)?1:0),i+1)); net.push(p, np(j-((i%2)?0:1),i+1)); }
-  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(net), new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.85})));
-  // 支柱（エンドライン外側から2m以上離す）＋アーム＋パッド
-  const postZ=e-dir*(0.05+2.0+0.15);
-  const post=new THREE.Mesh(new THREE.BoxGeometry(0.35,2.6,0.3),padM); post.position.set(0,1.3,postZ); post.castShadow=true; g.add(post);
-  const base=new THREE.Mesh(new THREE.BoxGeometry(1.6,0.45,2.4),padM); base.position.set(0,0.225,postZ-dir*0.9); base.castShadow=true; g.add(base);
-  const mast=new THREE.Mesh(new THREE.BoxGeometry(0.18,1.3,0.18),steel); mast.position.set(0,3.2,postZ); g.add(mast);
-  const armLen=Math.abs(face-postZ)-bt;
-  const arm=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.2,armLen),padM); arm.position.set(0,3.35,(face-dir*bt+postZ)/2); arm.castShadow=true; g.add(arm);
-  // ショットクロック
-  const sc=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.32,0.2),new THREE.MeshStandardMaterial({color:0x111111,emissive:0x220000})); sc.position.set(0,by0+bh+0.28,face-dir*0.15); g.add(sc);
+  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(net), new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.9})));
+  // 支柱（エンドライン外側から2m以上）：パッド＋LEDパネル
+  const postZ=e-dir*(0.05+2.0+0.2);
+  const base=new THREE.Mesh(new THREE.BoxGeometry(1.7,0.95,2.6),padM); base.position.set(0,0.475,postZ-dir*1.0); base.castShadow=true; g.add(base);
+  const ledT=ledTex([{t:BRAND,c1:'#0b3cff',c2:'#00b3ff'},{t:'IQ',c1:'#c8102e',c2:'#ff5a36'}],512,256); ledT.repeat.set(0.5,1); ARENA.ribbons.push(ledT);
+  const panel=new THREE.Mesh(new THREE.PlaneGeometry(1.5,0.75),new THREE.MeshBasicMaterial({map:ledT,toneMapped:false})); panel.position.set(0,0.5,postZ+dir*0.31); if(dir<0) panel.rotation.y=Math.PI; g.add(panel);
+  const post=new THREE.Mesh(new THREE.BoxGeometry(0.42,2.9,0.42),padM); post.position.set(0,2.0,postZ-dir*0.5); post.castShadow=true; g.add(post);
+  const armLen=Math.abs(face-(postZ-dir*0.5))-bt;
+  const arm=new THREE.Mesh(new THREE.BoxGeometry(0.2,0.26,armLen),padM); arm.position.set(0,3.4,(face-dir*bt+postZ-dir*0.5)/2); arm.castShadow=true; g.add(arm);
+  const sc=new THREE.Mesh(new THREE.BoxGeometry(0.95,0.36,0.22),new THREE.MeshLambertMaterial({color:0x050505})); sc.position.set(0,by0+bh+0.26,face-dir*0.16); g.add(sc);
+  const scT=txtCanvas(256,96,(c,W,H)=>{ c.fillStyle='#050505'; c.fillRect(0,0,W,H); c.fillStyle='#ff2a1a'; c.font=`900 ${H*0.8}px "Courier New",monospace`; c.textAlign='center'; c.textBaseline='middle'; c.fillText('24',W/2,H/2+4); });
+  const scP=new THREE.Mesh(new THREE.PlaneGeometry(0.8,0.3),new THREE.MeshBasicMaterial({map:scT,toneMapped:false})); scP.position.set(0,by0+bh+0.26,face-dir*0.16+dir*0.112); if(dir<0) scP.rotation.y=Math.PI; g.add(scP);
   return g;
 }
 
@@ -446,16 +573,17 @@ function buildHoop(b){
 //  人体モデル（骨格＋スキンメッシュ）
 //  身長1.60m基準（Drillis & Contini の身体部位比率）。身長は選手ごとに拡大縮小。
 // =====================================================================
-const ARM_A=0.09;
-const ad=side=>new V3(side*Math.sin(ARM_A),-Math.cos(ARM_A),0);
-const SH=side=>new V3(side*0.175,1.31,-0.015);
-const LEN={ua:0.298, fa:0.234, hand:0.17, th:0.395, sh:0.392};
-const EL=side=>SH(side).addScaledVector(ad(side),LEN.ua), WR=side=>EL(side).addScaledVector(ad(side),LEN.fa), FT=side=>WR(side).addScaledVector(ad(side),LEN.hand);
-const HIPJ=side=>new V3(side*0.085,0.85,0), KNEE=side=>new V3(side*0.085,0.455,0.004), ANK=side=>new V3(side*0.085,0.063,-0.004), TOE=side=>new V3(side*0.085,0.022,0.135);
+// 骨格の基準位置：MakeHuman（CC0）から生成した女子選手モデル（身長1.60m）
+const MH={"rest":{"pelvis":[0.0,0.88652,0.01563],"spine":[0.0,0.97493,-0.00693],"chest":[0.0,1.20226,0.01336],"neck":[0.0,1.35008,-0.00158],"head":[0.0,1.46245,0.04331],"clavL":[0.02434,1.27848,0.01859],"uarmL":[0.15661,1.26092,0.021],"farmL":[0.31638,1.08945,0.02515],"handL":[0.42768,0.96477,0.16323],"thighL":[0.089,0.83652,0.01563],"shinL":[0.13091,0.4819,0.04827],"footL":[0.15373,0.06497,0.0246],"toeL":[0.16503,0.02457,0.13635],"clavR":[-0.02434,1.27848,0.01859],"uarmR":[-0.15661,1.26092,0.021],"farmR":[-0.31638,1.08945,0.02515],"handR":[-0.42768,0.96477,0.16323],"thighR":[-0.089,0.83652,0.01563],"shinR":[-0.13091,0.4819,0.04827],"footR":[-0.15373,0.06497,0.0246],"toeR":[-0.16503,0.02457,0.13635]},"extra":{"fingertipL":[0.47313,0.85652,0.26715],"index1L":[0.45163,0.9268,0.24132],"pinky1L":[0.47243,0.90594,0.19431],"toetipL":[0.16944,0.01197,0.17655],"fingertipR":[-0.47313,0.85652,0.26715],"index1R":[-0.45163,0.9268,0.24132],"pinky1R":[-0.47243,0.90594,0.19431],"toetipR":[-0.16944,0.01197,0.17655],"joint-l-eye":[0.02916,1.49497,0.11545],"joint-r-eye":[-0.02916,1.49497,0.11545],"joint-head":[-0.0,1.46245,0.04331],"joint-head-2":[0.0,1.60144,0.03904]},"chestFront":0.1255,"chestBack":-0.0663,"layout":{"pos":[0,"<f4",[14517,3]],"nor":[174204,"<f4",[14517,3]],"uv":[348408,"<f4",[14517,2]],"si":[464544,"|u1",[14517,4]],"sw":[522612,"<f4",[14517,4]],"idx":[754884,"<u4",[80268]],"hpos":[1075956,"<f4",[1267,3]],"hnor":[1091160,"<f4",[1267,3]],"huv":[1106364,"<f4",[1267,2]],"hsi":[1116500,"|u1",[1267,4]],"hsw":[1121568,"<f4",[1267,4]],"hidx":[1141840,"<u4",[6984]],"epos":[1169776,"<f4",[630,3]],"enor":[1177336,"<f4",[630,3]],"euv":[1184896,"<f4",[630,2]],"esi":[1189936,"|u1",[630,4]],"esw":[1192456,"<f4",[630,4]],"eidx":[1202536,"<u4",[3360]]},"regions":{"skin":0,"jersey":1,"trim":2,"panel":3,"shorts":4,"stripe":5,"sock":6,"sockstripe":7,"shoe":8,"accent":9,"sole":10,"brow":11,"lip":12}};
+const SD=side=>side>0?'L':'R', RV=k=>new V3(...MH.rest[k]);
+const SH=side=>RV('uarm'+SD(side)), EL=side=>RV('farm'+SD(side)), WR=side=>RV('hand'+SD(side)), FT=side=>new V3(...MH.extra['fingertip'+SD(side)]);
+const HIPJ=side=>RV('thigh'+SD(side)), KNEE=side=>RV('shin'+SD(side)), ANK=side=>RV('foot'+SD(side)), TOE=side=>RV('toe'+SD(side));
+const LEN={ua:SH(1).distanceTo(EL(1)), fa:EL(1).distanceTo(WR(1)), hand:WR(1).distanceTo(FT(1)), th:HIPJ(1).distanceTo(KNEE(1)), sh:KNEE(1).distanceTo(ANK(1))};
+const PELVIS0=RV('pelvis');
 const BDEF=[
-  ['pelvis',-1,new V3(0,0.90,0)], ['spine',0,new V3(0,1.00,-0.01)], ['chest',1,new V3(0,1.15,-0.015)], ['neck',2,new V3(0,1.355,-0.02)], ['head',3,new V3(0,1.46,-0.005)],
-  ['clavL',2,new V3(0.025,1.335,-0.01)], ['uarmL',5,SH(1)], ['farmL',6,EL(1)], ['handL',7,WR(1)],
-  ['clavR',2,new V3(-0.025,1.335,-0.01)], ['uarmR',9,SH(-1)], ['farmR',10,EL(-1)], ['handR',11,WR(-1)],
+  ['pelvis',-1,RV('pelvis')], ['spine',0,RV('spine')], ['chest',1,RV('chest')], ['neck',2,RV('neck')], ['head',3,RV('head')],
+  ['clavL',2,RV('clavL')], ['uarmL',5,SH(1)], ['farmL',6,EL(1)], ['handL',7,WR(1)],
+  ['clavR',2,RV('clavR')], ['uarmR',9,SH(-1)], ['farmR',10,EL(-1)], ['handR',11,WR(-1)],
   ['thighL',0,HIPJ(1)], ['shinL',13,KNEE(1)], ['footL',14,ANK(1)], ['toeL',15,TOE(1)],
   ['thighR',0,HIPJ(-1)], ['shinR',17,KNEE(-1)], ['footR',18,ANK(-1)], ['toeR',19,TOE(-1)],
 ];
@@ -470,125 +598,27 @@ const AX={};
   AX[L.th]={a:KNEE(s).sub(HIPJ(s)).normalize(), b:new V3(0,0,1)};
   AX[L.sh]={a:ANK(s).sub(KNEE(s)).normalize(), b:new V3(0,0,1)};
   AX[L.ft]={a:new V3(0,0,1), b:new V3(0,1,0)}; AX[L.toe]={a:new V3(0,0,1), b:new V3(0,1,0)};
-  AX[A.ua]={a:ad(s), b:new V3(0,0,-1)}; AX[A.fa]={a:ad(s), b:new V3(0,0,-1)};
-  AX[A.hand]={a:ad(s), b:new V3(-s,0,0)};      // b = 手のひらの向き（内側）
+  AX[A.ua]={a:EL(s).sub(SH(s)).normalize(), b:new V3(0,0,-1)}; AX[A.fa]={a:WR(s).sub(EL(s)).normalize(), b:new V3(0,0,-1)};
+  { const w=WR(s), i1=new V3(...MH.extra['index1'+SD(s)]), p1=new V3(...MH.extra['pinky1'+SD(s)]);
+    const n=new V3().crossVectors(i1.clone().sub(w),p1.clone().sub(w)).normalize().multiplyScalar(-s);   // 手のひらの向き
+    AX[A.hand]={a:FT(s).sub(w).normalize(), b:n}; }
 });
 const _m0=new THREE.Matrix4(), _m1=new THREE.Matrix4(), _x=new V3(), _y=new V3(), _z=new V3();
 function basisMat(a,b,m){ _x.copy(a).normalize(); _z.crossVectors(_x,b).normalize(); _y.crossVectors(_z,_x); return m.makeBasis(_x,_y,_z); }
 function quatFromAxes(i,a1,b1,out){ basisMat(AX[i].a,AX[i].b,_m0); basisMat(a1,b1,_m1); _m0.transpose(); _m1.multiply(_m0); return out.setFromRotationMatrix(_m1); }
 
 function linColor(h){ return new THREE.Color(h).convertSRGBToLinear(); }
-function buildBodyGeometry(C){
-  const pos=[],nor=[],col=[],si=[],sw=[],idx=[];
-  const addV=(p,n,c,w)=>{
-    pos.push(p.x,p.y,p.z); nor.push(n.x,n.y,n.z); col.push(c.r,c.g,c.b);
-    w=w.filter(a=>a[1]>0.001).sort((a,b)=>b[1]-a[1]).slice(0,4); const t=w.reduce((s,a)=>s+a[1],0)||1;
-    for(let k=0;k<4;k++){ si.push(w[k]?w[k][0]:0); sw.push(w[k]?w[k][1]/t:0); }
-    return pos.length/3-1;
-  };
-  function tube(A,Bp,rings,front,wf,cf,N=18){
-    const u=Bp.clone().sub(A), L=u.length(); u.normalize();
-    const e1=new V3().crossVectors(u,front).normalize(), e2=new V3().crossVectors(e1,u).normalize();
-    const base=pos.length/3;
-    rings.forEach(r=>{ for(let k=0;k<N;k++){
-      const th=k/N*Math.PI*2, c=Math.cos(th), s=Math.sin(th), r2=s>=0?r.f:(r.b!=null?r.b:r.f);
-      const p=A.clone().addScaledVector(u,r.s*L).addScaledVector(e1,(r.o1||0)+r.w*c).addScaledVector(e2,(r.o2||0)+r2*s);
-      const n=e1.clone().multiplyScalar(c/r.w).addScaledVector(e2,s/r2).normalize();
-      addV(p,n,cf(r.s,p,s),wf(r.s,p)); } });
-    for(let j=0;j<rings.length-1;j++) for(let k=0;k<N;k++){ const a=base+j*N+k, b=base+j*N+(k+1)%N; idx.push(a,a+N,b, b,a+N,b+N); }
-    const cap=(r,sgn,ring)=>{ const p=A.clone().addScaledVector(u,r.s*L+sgn*Math.min(r.w,r.f)*0.55).addScaledVector(e1,r.o1||0).addScaledVector(e2,r.o2||0);
-      const ci=addV(p,u.clone().multiplyScalar(sgn),cf(r.s,p,0),wf(r.s,p)); const rb=base+ring*N;
-      for(let k=0;k<N;k++){ if(sgn<0) idx.push(ci,rb+(k+1)%N,rb+k); else idx.push(ci,rb+k,rb+(k+1)%N); } };
-    cap(rings[0],-1,0); cap(rings[rings.length-1],1,rings.length-1);
-  }
-  function ellipsoid(c,rx,ry,rz,wf,cf,keep=()=>true,lat=16,lon=22,rotX=0){
-    const q=new Qt().setFromAxisAngle(new V3(1,0,0),rotX), grid=[];
-    for(let i=0;i<=lat;i++){ const v=i/lat*Math.PI, row=[]; for(let j=0;j<=lon;j++){
-      const uu=j/lon*Math.PI*2, l=new V3(rx*Math.sin(v)*Math.cos(uu), ry*Math.cos(v), rz*Math.sin(v)*Math.sin(uu));
-      if(!keep(l)){ row.push(-1); continue; }
-      const n=new V3(l.x/(rx*rx),l.y/(ry*ry),l.z/(rz*rz)).normalize().applyQuaternion(q), p=l.clone().applyQuaternion(q).add(c);
-      row.push(addV(p,n,cf(p,l),wf(p,l))); } grid.push(row); }
-    for(let i=0;i<lat;i++) for(let j=0;j<lon;j++){ const a=grid[i][j],b=grid[i+1][j],c2=grid[i][j+1],d=grid[i+1][j+1]; if(a>=0&&b>=0&&c2>=0) idx.push(a,b,c2); if(b>=0&&d>=0&&c2>=0) idx.push(b,d,c2); }
-  }
-  const W=(...a)=>a;  // [[bone,w],...]
-  // ---- 胴体 ----
-  const torsoRows=[ // y, 半幅, 前, 後
-    [0.745,0.10,0.065,0.07],[0.79,0.155,0.085,0.105],[0.86,0.172,0.09,0.122],[0.93,0.158,0.086,0.108],
-    [1.00,0.135,0.082,0.09],[1.05,0.127,0.082,0.085],[1.11,0.133,0.09,0.086],[1.17,0.145,0.103,0.09],
-    [1.23,0.152,0.095,0.09],[1.285,0.168,0.078,0.086],[1.325,0.135,0.062,0.075],[1.36,0.065,0.05,0.055]];
-  const y0=0.745,y1=1.36;
-  tube(new V3(0,y0,-0.012),new V3(0,y1,-0.012),torsoRows.map(r=>({s:(r[0]-y0)/(y1-y0),w:r[1],f:r[2],b:r[3]})),new V3(0,0,1),
-    (s,p)=>{ const y=p.y; let w;
-      if(y<=0.93) w=[[B.pelvis,1]];
-      else if(y<1.04){const t=ss((y-0.93)/0.11); w=[[B.pelvis,1-t],[B.spine,t]];}
-      else if(y<1.14){const t=ss((y-1.04)/0.10); w=[[B.spine,1-t],[B.chest,t]];}
-      else if(y<1.33) w=[[B.chest,1]];
-      else {const t=ss((y-1.33)/0.04)*0.5; w=[[B.chest,1-t],[B.neck,t]];}
-      if(y<0.84){ const k=0.55*clamp((0.84-y)/0.08,0,1)*clamp(Math.abs(p.x)/0.07,0,1); w=w.map(a=>[a[0],a[1]*(1-k)]); w.push([p.x>0?B.thighL:B.thighR,k]); }
-      if(y>1.22&&Math.abs(p.x)>0.115){ const k=0.4*clamp((Math.abs(p.x)-0.115)/0.05,0,1)*clamp((y-1.22)/0.07,0,1); w=w.map(a=>[a[0],a[1]*(1-k)]); w.push([p.x>0?B.uarmL:B.uarmR,k]); }
-      return w; },
-    (s,p,sn)=>{ const y=p.y; if(y<0.935) return C.shorts; if(y>1.345) return C.skin;
-      if(y>1.20&&Math.abs(p.x)>0.142) return C.skin;          // ノースリーブの袖ぐり
-      if(y>1.285&&p.z>0.02&&Math.abs(p.x)<0.075) return C.skin; // 襟ぐり
-      if(Math.abs(y-0.94)<0.012) return C.trim; return C.jersey; },22);
-  // ---- 首・頭 ----
-  tube(new V3(0,1.33,-0.02),new V3(0,1.47,-0.008),[{s:0,w:0.05,f:0.05},{s:0.5,w:0.046,f:0.046},{s:1,w:0.045,f:0.045}],new V3(0,0,1),
-    s=>s<0.6?[[B.neck,1-s*0.5],[B.chest,s<0.2?0.4:0]]:[[B.neck,0.6],[B.head,0.4]], ()=>C.skin,12);
-  const HC=new V3(0,1.51,0.012);
-  ellipsoid(HC,0.073,0.104,0.092,()=>[[B.head,1]],(p,l)=>C.skin,l=>true,18,24);
-  ellipsoid(new V3(0,1.515,0.004),0.078,0.108,0.097,()=>[[B.head,1]],()=>C.hair,
-    l=>{ const fy=l.y/0.108, fz=l.z/0.097; if(fz>0.35&&fy<0.45) return false; if(fy<-0.15&&fz>-0.25) return false; if(fy<-0.75) return false; return true; },18,24);
-  ellipsoid(new V3(0,1.49,-0.112),0.032,0.075,0.03,()=>[[B.head,0.7],[B.neck,0.3]],()=>C.hair,()=>true,10,12,0.35);
-  [-1,1].forEach(s=>{
-    ellipsoid(new V3(s*0.029,1.518,0.087),0.011,0.007,0.006,()=>[[B.head,1]],()=>C.eye,()=>true,6,8);
-    ellipsoid(new V3(s*0.03,1.534,0.091),0.016,0.0035,0.004,()=>[[B.head,1]],()=>C.hair,()=>true,4,8);
-    ellipsoid(new V3(s*0.072,1.505,0.002),0.012,0.025,0.016,()=>[[B.head,1]],()=>C.skin,()=>true,6,8);
-  });
-  ellipsoid(new V3(0,1.497,0.101),0.011,0.02,0.013,()=>[[B.head,1]],()=>C.skin,()=>true,6,8);
-  ellipsoid(new V3(0,1.468,0.093),0.016,0.004,0.005,()=>[[B.head,1]],()=>C.lip,()=>true,4,8);
-  // ---- 腕 ----
-  [1,-1].forEach(side=>{
-    const A=ARM(side), s0=SH(side), e=EL(side), w=WR(side), f=FT(side), d=ad(side);
-    tube(s0.clone().addScaledVector(d,-0.045),e,[{s:-0.02,w:0.03,f:0.03},{s:0.06,w:0.054,f:0.056,b:0.054},{s:0.22,w:0.049,f:0.05},{s:0.5,w:0.04,f:0.046,b:0.042},{s:0.8,w:0.035,f:0.037},{s:1,w:0.033,f:0.033}],new V3(0,0,1),
-      s=>{ const w=[[A.ua,1]]; if(s<0.25) w.push([B.chest,0.5*(1-s/0.25)]); if(s>0.85) w.push([A.fa,0.5*ss((s-0.85)/0.15)]); return w; },()=>C.skin,16);
-    tube(e,w,[{s:0,w:0.033,f:0.034},{s:0.22,w:0.035,f:0.038},{s:0.6,w:0.028,f:0.03},{s:1,w:0.019,f:0.026}],new V3(0,0,1),
-      s=>{ const w=[[A.fa,1]]; if(s<0.12) w.push([A.ua,0.5*(1-s/0.12)]); if(s>0.88) w.push([A.hand,0.5*ss((s-0.88)/0.12)]); return w; },()=>C.skin,14);
-    tube(w,f,[{s:0,w:0.019,f:0.026},{s:0.15,w:0.016,f:0.038},{s:0.5,w:0.014,f:0.041},{s:0.62,w:0.012,f:0.04},{s:0.88,w:0.009,f:0.034},{s:1,w:0.006,f:0.022}],new V3(0,0,1),
-      s=>s<0.1?[[A.hand,0.7],[A.fa,0.3]]:[[A.hand,1]],()=>C.skin,12);
-    const tb=w.clone().addScaledVector(d,0.03).add(new V3(-side*0.006,0,0.03)), te=w.clone().addScaledVector(d,0.1).add(new V3(-side*0.012,0,0.05));
-    tube(tb,te,[{s:0,w:0.011,f:0.012},{s:1,w:0.007,f:0.008}],new V3(1,0,0),()=>[[A.hand,1]],()=>C.skin,8);
-  });
-  // ---- 脚 ----
-  [1,-1].forEach(side=>{
-    const L=LEG(side), h=HIPJ(side), k=KNEE(side), a=ANK(side);
-    tube(h.clone().add(new V3(side*0.008,0.07,0)),k,[{s:-0.02,w:0.06,f:0.06},{s:0.05,w:0.09,f:0.095,b:0.1},{s:0.3,w:0.082,f:0.083,b:0.088},{s:0.34,w:0.077,f:0.079,b:0.083},{s:0.62,w:0.064,f:0.066},{s:0.9,w:0.052,f:0.054},{s:1,w:0.05,f:0.05}],new V3(0,0,1),
-      s=>{ const w=[[L.th,1]]; if(s<0.2) w.push([B.pelvis,0.5*(1-s/0.2)]); if(s>0.88) w.push([L.sh,0.5*ss((s-0.88)/0.12)]); return w; },
-      s=>s<0.31?C.shorts:(s<0.335?C.trim:C.skin),18);
-    tube(k,a,[{s:0,w:0.05,f:0.051,b:0.052},{s:0.1,w:0.048,f:0.05,b:0.056},{s:0.3,w:0.05,f:0.047,b:0.066},{s:0.52,w:0.042,f:0.042,b:0.05},{s:0.74,w:0.034,f:0.034,b:0.036},{s:0.9,w:0.031,f:0.031},{s:1,w:0.03,f:0.03}],new V3(0,0,1),
-      s=>{ const w=[[L.sh,1]]; if(s<0.1) w.push([L.th,0.5*(1-s/0.1)]); if(s>0.9) w.push([L.ft,0.5*ss((s-0.9)/0.1)]); return w; },
-      s=>s>0.7?C.sock:C.skin,16);
-    // バッシュ（かかと→つま先）
-    tube(new V3(a.x,0,a.z-0.075),new V3(a.x,0,a.z+0.195),[
-      {s:0,w:0.034,f:0.07,b:0.0,o2:0.0},{s:0.12,w:0.043,f:0.1,b:0.0},{s:0.35,w:0.047,f:0.085,b:0.0},{s:0.6,w:0.05,f:0.06,b:0.0},{s:0.85,w:0.046,f:0.04,b:0.0},{s:1,w:0.03,f:0.025,b:0.0}].map(r=>({...r,b:0.004})),
-      new V3(0,1,0),
-      (s,p)=>s<0.68?(s<0.12?[[L.ft,0.75],[L.sh,0.25]]:[[L.ft,1]]):[[L.ft,1-ss((s-0.68)/0.1)],[L.toe,ss((s-0.68)/0.1)]],
-      (s,p)=>p.y<0.016?C.sole:(s<0.2&&p.y>0.07?C.trim:C.shoe),16);
-    tube(new V3(a.x,0.05,a.z-0.02),new V3(a.x,0.11,a.z-0.01),[{s:0,w:0.042,f:0.048},{s:1,w:0.037,f:0.04}],new V3(0,0,1),()=>[[L.ft,0.7],[L.sh,0.3]],()=>C.shoe,14);
-  });
-  const g=new THREE.BufferGeometry();
-  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
-  g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
-  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
-  g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(si,4));
-  g.setAttribute('skinWeight',new THREE.Float32BufferAttribute(sw,4));
-  g.setIndex(idx);
-  return g;
-}
-const TEAM={ offense:{jersey:'#d23a2e',shorts:'#b52b22',trim:'#ffffff',label:'#d7332b',num:'#ffffff'}, defense:{jersey:'#f4f4f4',shorts:'#e9e9e9',trim:'#1f3f99',label:'#2b55c7',num:'#1f3f99'} };
-const SKIN=['#e9b994','#dfab83','#f1c8a6','#d39a72','#e6b38c'];
-function numberTex(num,color,bg){
-  const c=document.createElement('canvas'); c.width=128; c.height=128; const g=c.getContext('2d');
-  g.fillStyle=color; g.font='bold 96px "Arial Black",Arial,sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(String(num),64,70);
+// チームカラー（オフェンス：レッド、ディフェンス：ホワイト×ネイビー）
+const TEAM={
+  offense:{jersey:'#c8102e',panel:'#8f0c22',shorts:'#c8102e',trim:'#111111',accent:'#ffffff',label:'#c8102e',num:'#ffffff',numOut:'#111111',shoe:'#151515',sleeve:'#151515'},
+  defense:{jersey:'#f7f7f7',panel:'#0b2a6f',shorts:'#f7f7f7',trim:'#0b2a6f',accent:'#e8b230',label:'#1d4ed8',num:'#0b2a6f',numOut:'#e8b230',shoe:'#f4f4f4',sleeve:'#0b2a6f'} };
+const SKIN=['#eab995','#d9a27a','#f2caa8','#c98d64','#e6b38c','#a86f4c'];
+function numberTex(num,T,front){
+  const c=document.createElement('canvas'); c.width=256; c.height=256; const g=c.getContext('2d');
+  g.textAlign='center'; g.textBaseline='middle'; g.lineJoin='round';
+  if(front && !drawLogo(g,128,52,96)){ g.font='italic 900 50px "Arial Black",Arial,sans-serif'; g.lineWidth=8; g.strokeStyle=T.numOut; g.strokeText(BRAND,128,52); g.fillStyle=T.num; g.fillText(BRAND,128,52); }
+  g.font=`900 ${front?130:190}px "Arial Black",Arial,sans-serif`; g.lineWidth=14; g.strokeStyle=T.numOut; const y=front?160:136;
+  g.strokeText(String(num),128,y); g.fillStyle=T.num; g.fillText(String(num),128,y);
   const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; return t;
 }
 function labelSprite(num,color){
@@ -596,26 +626,77 @@ function labelSprite(num,color){
   g.fillStyle=color; g.beginPath(); g.arc(64,64,56,0,Math.PI*2); g.fill(); g.lineWidth=8; g.strokeStyle='#fff'; g.stroke();
   g.fillStyle='#fff'; g.font='bold 66px Arial,sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(String(num),64,68);
   const tex=new THREE.CanvasTexture(c); tex.encoding=THREE.sRGBEncoding;
-  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,transparent:true})); s.scale.set(0.36,0.36,1); s.renderOrder=10; return s;
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,transparent:true})); s.scale.set(0.34,0.34,1); s.renderOrder=10; return s;
 }
+// =====================================================================
+//  リアルな人体モデル（MakeHuman CC0 から生成した女子選手。骨21本、UV付き）
+//  ユニフォームの色・肌の色は「領域マップ」をシェーダーで塗り分ける
+// =====================================================================
+const MODEL={};
+const ASSET='assets3d/';
+async function loadModel(){
+  const js=await fetch(ASSET+'player.json').then(r=>{ if(!r.ok) throw new Error('model'); return r.json(); });
+  const bin=atob(js.data), u8=new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) u8[i]=bin.charCodeAt(i); const buf=u8.buffer;
+  const A=n=>{ const [o,dt,sh]=MH.layout[n]; const len=sh.reduce((a,b)=>a*b,1); const T=dt.endsWith('f4')?Float32Array:dt.endsWith('u4')?Uint32Array:Uint8Array; return new T(buf,o,len); };
+  const mk=(p,n,uv,si,sw,idx)=>{ const g=new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.BufferAttribute(A(p),3)); g.setAttribute('normal',new THREE.BufferAttribute(A(n),3)); g.setAttribute('uv',new THREE.BufferAttribute(A(uv),2));
+    g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(Array.from(A(si)),4)); g.setAttribute('skinWeight',new THREE.BufferAttribute(A(sw),4));
+    g.setIndex(new THREE.BufferAttribute(A(idx),1)); g.computeBoundingSphere(); return g; };
+  MODEL.body=mk('pos','nor','uv','si','sw','idx'); MODEL.hair=mk('hpos','hnor','huv','hsi','hsw','hidx'); MODEL.eyes=mk('epos','enor','euv','esi','esw','eidx');
+  const tl=new THREE.TextureLoader(), ld=u=>new Promise((res,rej)=>tl.load(ASSET+u,res,undefined,rej));
+  [MODEL.region,MODEL.detail,MODEL.eye]=await Promise.all([ld('player_region.png'),ld('player_detail.jpg'),ld('player_eye.jpg')]);
+  MODEL.region.magFilter=MODEL.region.minFilter=THREE.NearestFilter; MODEL.region.generateMipmaps=false;
+  MODEL.detail.wrapS=MODEL.detail.wrapT=THREE.RepeatWrapping;
+  MODEL.eye.encoding=THREE.sRGBEncoding;
+  MODEL.hairTex=txtCanvas(256,256,(c,W,H)=>{ c.fillStyle='#808080'; c.fillRect(0,0,W,H); for(let i=0;i<900;i++){ const x=Math.random()*W, l=40+Math.random()*90; c.strokeStyle=`rgba(${Math.random()<.5?255:0},${Math.random()<.5?255:0},${Math.random()<.5?255:0},0)`; c.strokeStyle=`rgba(255,255,255,${0.05+Math.random()*0.18})`; if(Math.random()<.5) c.strokeStyle=`rgba(0,0,0,${0.08+Math.random()*0.2})`; c.lineWidth=0.6+Math.random()*1.2; c.beginPath(); const y=Math.random()*H; c.moveTo(x,y); c.lineTo(x+(Math.random()-0.5)*6,y+l); c.stroke(); } });
+  MODEL.hairTex.wrapS=MODEL.hairTex.wrapT=THREE.RepeatWrapping; MODEL.hairTex.encoding=THREE.LinearEncoding;
+}
+const RID=MH.regions;
+function bodyMaterial(T,skinHex){
+  const pal=[...Array(16)].map(()=>new THREE.Color(1,1,1)), rgh=new Array(16).fill(0.65);
+  const set=(n,h,r)=>{ pal[RID[n]]=new THREE.Color(h).convertSRGBToLinear(); if(r!=null) rgh[RID[n]]=r; };
+  const lip=new THREE.Color(skinHex).lerp(new THREE.Color('#b0524e'),0.45).getHexString();
+  set('skin',skinHex,0.5); set('jersey',T.jersey,0.74); set('trim',T.trim,0.7); set('panel',T.panel,0.74); set('shorts',T.shorts,0.7); set('stripe',T.accent,0.7);
+  set('sock','#f3f3f3',0.85); set('sockstripe',T.jersey,0.85); set('shoe',T.shoe,0.42); set('accent',T.accent,0.4); set('sole','#e8e8e8',0.6);
+  set('brow','#2b1c14',0.9); set('lip','#'+lip,0.35);
+  const m=new THREE.MeshStandardMaterial({roughness:1,metalness:0,skinning:true,envMapIntensity:0.55});
+  m.defines={USE_UV:''};
+  m.onBeforeCompile=sh=>{
+    Object.assign(sh.uniforms,{regionMap:{value:MODEL.region},detailMap:{value:MODEL.detail},pal:{value:pal},rgh:{value:rgh}});
+    sh.fragmentShader=sh.fragmentShader
+      .replace('#include <common>','#include <common>\nuniform sampler2D regionMap; uniform sampler2D detailMap; uniform vec3 pal[16]; uniform float rgh[16]; float regR;')
+      .replace('#include <map_fragment>',`
+        int rid=int(texture2D(regionMap,vUv).r*255.0+0.5);
+        vec3 rc=pal[0]; regR=rgh[0];
+        for(int i=0;i<16;i++){ if(i==rid){ rc=pal[i]; regR=rgh[i]; } }
+        float d1=texture2D(detailMap,vUv*2.0).r, d2=texture2D(detailMap,vUv*17.0).r;
+        float k = rid==0 ? (0.92+0.14*d1+0.05*(d2-0.5)) : (0.97+0.05*d1+0.10*(d2-0.5));
+        diffuseColor.rgb *= rc*k;`)
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n  roughnessFactor = regR;');
+  };
+  return m;
+}
+const HAIRC=['#1a120d','#2a1a11','#120d0a'];
+function hairMaterial(idx){ return new THREE.MeshStandardMaterial({color:new THREE.Color(HAIRC[idx%HAIRC.length]).convertSRGBToLinear(),map:MODEL.hairTex,roughness:0.42,metalness:0,skinning:true,side:THREE.DoubleSide,envMapIntensity:0.8}); }
+function eyeMaterial(){ return new THREE.MeshStandardMaterial({map:MODEL.eye,roughness:0.12,metalness:0,skinning:true,envMapIntensity:1}); }
 function makePerson(id,type,num,idx){
   const T=TEAM[type]||TEAM.offense;
-  const C={jersey:linColor(T.jersey),shorts:linColor(T.shorts),trim:linColor(T.trim),skin:linColor(SKIN[idx%SKIN.length]),hair:linColor('#1a1410'),
-    eye:linColor('#1b1512'),lip:linColor('#b8685c'),sock:linColor('#f6f6f6'),shoe:linColor(type==='defense'?'#22356e':'#f2f2f2'),sole:linColor('#3b3b3b')};
-  const geo=buildBodyGeometry(C);
-  const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.62,metalness:0,side:THREE.DoubleSide,skinning:true});
-  const mesh=new THREE.SkinnedMesh(geo,mat); mesh.castShadow=true; mesh.receiveShadow=true; mesh.frustumCulled=false;
+  const mesh=new THREE.SkinnedMesh(MODEL.body,bodyMaterial(T,SKIN[idx%SKIN.length])); mesh.castShadow=true; mesh.receiveShadow=true; mesh.frustumCulled=false;
+  const hair=new THREE.SkinnedMesh(MODEL.hair,hairMaterial(idx)); hair.castShadow=true; hair.frustumCulled=false;
+  const eyes=new THREE.SkinnedMesh(MODEL.eyes,eyeMaterial()); eyes.frustumCulled=false;
   const bones=BDEF.map(([n])=>{ const b=new THREE.Bone(); b.name=n; return b; });
   BDEF.forEach(([n,p],i)=>{ bones[i].position.copy(REST_OFF[i]); if(p<0) mesh.add(bones[i]); else bones[p].add(bones[i]); });
-  const group=new THREE.Group(); group.add(mesh);
-  mesh.updateMatrixWorld(true); mesh.bind(new THREE.Skeleton(bones));
-  // 背番号（胸ボーンに付ける）
-  const nt=numberTex(num,T.num), nm=new THREE.MeshBasicMaterial({map:nt,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2});
-  const back=new THREE.Mesh(new THREE.PlaneGeometry(0.17,0.17),nm); back.position.set(0,0.04,-0.098); back.rotation.y=Math.PI; bones[B.chest].add(back);
-  const front=new THREE.Mesh(new THREE.PlaneGeometry(0.09,0.09),nm); front.position.set(0.0,0.02,0.105); bones[B.chest].add(front);
+  const group=new THREE.Group(); group.add(mesh); group.add(hair); group.add(eyes);
+  mesh.updateMatrixWorld(true); const skel=new THREE.Skeleton(bones); mesh.bind(skel); hair.bind(skel,mesh.bindMatrix); eyes.bind(skel,mesh.bindMatrix);
+  // 背番号・胸の番号（ジャージの表面に）
+  const cz=BDEF[B.chest][2].z, cy=BDEF[B.chest][2].y;
+  const bm=new THREE.MeshStandardMaterial({map:numberTex(num,T,false),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,roughness:0.6});
+  const fm=new THREE.MeshStandardMaterial({map:numberTex(num,T,true),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,roughness:0.6});
+  const back=new THREE.Mesh(new THREE.PlaneGeometry(0.19,0.19),bm); back.position.set(0,0.03,MH.chestBack-cz-0.012); back.rotation.y=Math.PI; back.rotation.x=0.08; bones[B.chest].add(back);
+  const front=new THREE.Mesh(new THREE.PlaneGeometry(0.15,0.15),fm); front.position.set(0,-0.05,MH.chestFront-cz+0.008); front.rotation.x=0.12; bones[B.chest].add(front);
   const label=labelSprite(num,T.label); label.position.set(0,2.0,0); group.add(label);
-  const h=1.56+((Number(num)||idx)*37%13)/100;      // 1.56〜1.68m
-  const P={id,type,num,group,mesh,bones,label,s:h/1.6,
+  const h=1.58+((Number(num)||idx)*37%13)/100;      // 1.58〜1.70m
+  const P={id,type,num,group,mesh,hair,eyes,bones,label,s:h/1.6,
     Qb:BDEF.map(()=>new Qt()), Pj:BDEF.map(()=>new V3()),
     st:{yaw:0, init:false, post:{drop:0.03,lean:0.08,width:0.105,back:0,stagL:0,stagR:0}, feet:[null,null], drib:{hand:-1,phase:0,cross:false,next:-1}, chestYaw:0, look:new V3(), jump:0, lastBall:null}};
   return P;
@@ -635,14 +716,14 @@ function ballTexture(){
   [0,256].forEach(x0=>{ g.beginPath(); for(let y=0;y<=256;y+=4){ const x=x0+128+Math.sin(y/256*Math.PI)*70*(x0?-1:1); y?g.lineTo(x,y):g.moveTo(x,y);} g.stroke(); });
   const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; return t;
 }
-const ball=new THREE.Mesh(new THREE.SphereGeometry(RB,28,20),new THREE.MeshStandardMaterial({map:ballTexture(),roughness:.75}));
+const ball=new THREE.Mesh(new THREE.SphereGeometry(RB,32,24),new THREE.MeshStandardMaterial({map:ballTexture(),roughness:.78,metalness:0,envMapIntensity:0.5}));
 ball.castShadow=true; scene.add(ball);
 
 // =====================================================================
 //  動作制御
 // =====================================================================
 let people={}, play=null, t=0, playing=false, speed=1, camMode='orbit', povId=null, snap=true, showLabels=true;
-const G=9.81, ANK_H=0.063;
+const G=9.81, ANK_H=ANK(1).y;
 const tv1=new V3(),tv2=new V3(),tv3=new V3();
 const yawRot=(v,yaw)=>{ const c=Math.cos(yaw),s=Math.sin(yaw); return {x:v.x*c+v.z*s, z:-v.x*s+v.z*c}; };
 function toBody(P,w,out){ const st=P.st; const dx=(w.x-st.x)/P.s, dz=(w.z-st.z)/P.s, c=Math.cos(st.yaw), s=Math.sin(st.yaw); return out.set(dx*c-dz*s, w.y/P.s, dx*s+dz*c); }
@@ -661,6 +742,72 @@ function ik2(A,T,l1,l2,pole){
 }
 function perp(v,a){ const r=v.clone().addScaledVector(a,-v.dot(a)); if(r.lengthSq()<1e-8){ r.set(0,0,1).addScaledVector(a,-a.z); if(r.lengthSq()<1e-8) r.set(1,0,0).addScaledVector(a,-a.x); } return r.normalize(); }
 const eQ=(x,y,z)=>new Qt().setFromEuler(new THREE.Euler(x,y,z,'YXZ'));
+
+// =====================================================================
+//  モーションキャプチャによる歩き・走り（CMU Graphics Lab Motion Capture Database）
+//  1周期（左足着地→次の左足着地）をそのまま再生。速さに合わせて歩幅とリズムを決めるので足が滑らない
+// =====================================================================
+const MOC={};
+function mirrorClip(c){
+  const M=v=>[-v[0],v[1],v[2]], ML=v=>[v[0],-v[1],-v[2]];
+  const fr=c.frames.map(r=>{ const m={hy:r.hy,hx:-r.hx,hz:r.hz,pu:M(r.pu),pl:ML(r.pl),cu:M(r.cu),cl:ML(r.cl),hd:M(r.hd)};
+    [['L','R'],['R','L']].forEach(([a,b])=>{ ['a','k','f','w','e','h'].forEach(k=>m[k+a]=M(r[k+b])); m['ay'+a]=r['ay'+b]; m['c'+a]=r['c'+b]; }); return m; });
+  const n=fr.length; return {...c, name:c.name+'_m', travel:-c.travel, frames:fr.slice(n/2).concat(fr.slice(0,n/2))};
+}
+async function loadMocap(){
+  const arr=await fetch(ASSET+'mocap.json').then(r=>{ if(!r.ok) throw new Error('mocap'); return r.json(); });
+  arr.forEach(c=>{ MOC[c.name]=c; });
+  MOC.dribSide_m=mirrorClip(MOC.dribSide);
+  Object.values(MOC).forEach(c=>{ c.ayMin=Math.min(...c.frames.map(f=>Math.min(f.ayL,f.ayR))); });
+}
+const VKEYS=['pu','pl','cu','cl','hd','aL','aR','kL','kR','fL','fR','wL','wR','eL','eR','hL','hR'], SKEYS=['hy','hx','hz','ayL','ayR'];
+function sampleClip(c,ph){
+  const n=c.frames.length, x=((ph%1)+1)%1*n, i0=Math.floor(x)%n, i1=(i0+1)%n, w=x-Math.floor(x), A=c.frames[i0], Bf=c.frames[i1], o={};
+  SKEYS.forEach(k=>o[k]=A[k]*(1-w)+Bf[k]*w-(k==='ayL'||k==='ayR'?c.ayMin:0));
+  VKEYS.forEach(k=>o[k]=[0,1,2].map(j=>A[k][j]*(1-w)+Bf[k][j]*w));
+  o.cL=w<0.5?A.cL:Bf.cL; o.cR=w<0.5?A.cR:Bf.cR; return o;
+}
+function blendRecs(list){
+  const o={}; let tw=0; list.forEach(([,w])=>tw+=w);
+  SKEYS.forEach(k=>o[k]=0); VKEYS.forEach(k=>o[k]=[0,0,0]); o.cL=0; o.cR=0;
+  list.forEach(([r,w])=>{ w/=tw; SKEYS.forEach(k=>o[k]+=r[k]*w); VKEYS.forEach(k=>{ for(let j=0;j<3;j++) o[k][j]+=r[k][j]*w; }); o.cL+=(r.cL?1:0)*w; o.cR+=(r.cR?1:0)*w; });
+  return o;
+}
+// 速さに応じて2つのクリップを混ぜる
+function bySpeed(list,spd){
+  if(spd<=list[0][1]) return [[list[0][0],1]];
+  for(let i=0;i<list.length-1;i++){ const [a,va]=list[i],[b,vb]=list[i+1]; if(spd<=vb){ const t=(spd-va)/(vb-va); return [[a,1-t],[b,t]]; } }
+  return [[list[list.length-1][0],1]];
+}
+function gaitPose(P,v,spd,dt,dribbling){
+  const st=P.st;
+  // 進む向き（体から見て）。止まりかけの小さな速度では向きを変えない
+  const lv=dirB(P,new V3(v.x,0,v.z));
+  if(st.gth==null||snap) st.gth=Math.atan2(lv.x,lv.z);
+  else if(Math.hypot(v.x,v.z)>0.25) st.gth+=angWrap(Math.atan2(lv.x,lv.z)-st.gth)*(1-Math.exp(-dt*10));
+  const th=st.gth;
+  const fw=Math.max(0,Math.cos(th)), bk=Math.max(0,-Math.cos(th)), sd=Math.abs(Math.sin(th));
+  const parts=[];
+  const fwdList = dribbling ? [[MOC.drib,MOC.drib.speed],[MOC.jog,MOC.jog.speed],[MOC.run,MOC.run.speed]] : [[MOC.walk,MOC.walk.speed],[MOC.jog,MOC.jog.speed],[MOC.run,MOC.run.speed]];
+  bySpeed(fwdList,spd).forEach(([c,w])=>parts.push([c,w*fw*fw]));
+  parts.push([MOC.dribBack,bk*bk]);
+  parts.push([th>0?MOC.dribSide:MOC.dribSide_m,sd*sd]);
+  const ps=parts.filter(p=>p[1]>0.001);
+  let nat=0, D=0, tw=0; ps.forEach(([c,w])=>{ nat+=c.speed*w; D+=c.dist*w; tw+=w; }); nat/=tw; D/=tw;
+  const k=clamp(spd/nat,0.3,1.45);                // 歩幅の倍率（遅いと小さく、速いと大きく）
+  if(st.gph==null||snap) st.gph=0;
+  if(dt>0) st.gph=(st.gph+dt*spd/(D*k))%1;
+  const rec=blendRecs(ps.map(([c,w])=>[sampleClip(c,st.gph),w]));
+  ['aL','aR'].forEach(key=>{ rec[key][0]*=k; rec[key][2]*=k; });
+  rec.hx*=k; rec.hz*=k;
+  rec.k=k;
+  return rec;
+}
+const _gm=new THREE.Matrix4();
+function quatFromLU(left,up,out){
+  const x=new V3(...left).normalize(); const y=new V3(...up); y.addScaledVector(x,-y.dot(x)).normalize(); const z=new V3().crossVectors(x,y);
+  _gm.makeBasis(x,y,z); return out.setFromRotationMatrix(_gm);
+}
 
 // ---------- 1フレームの評価 ----------
 function evaluate(time, dt){
@@ -681,7 +828,7 @@ function evaluate(time, dt){
   // ---- 3. ぶつからないように（スクリーナーは動かない） ----
   const ids=Object.keys(pos);
   for(let it=0;it<2;it++) for(let i=0;i<ids.length;i++) for(let j=i+1;j<ids.length;j++){
-    const A=pos[ids[i]],Bp=pos[ids[j]], dx=Bp.x-A.x, dz=Bp.z-A.z, d=Math.hypot(dx,dz), mind=0.5;
+    const A=pos[ids[i]],Bp=pos[ids[j]], dx=Bp.x-A.x, dz=Bp.z-A.z, d=Math.hypot(dx,dz), mind=0.58;
     if(d<mind&&d>1e-4){ const wa=roles[ids[i]].fixed?0:1, wb=roles[ids[j]].fixed?0:1; if(!wa&&!wb)continue; const k=(mind-d)/d/(wa+wb);
       A.x-=dx*k*wa; A.z-=dz*k*wa; Bp.x+=dx*k*wb; Bp.z+=dz*k*wb; }
   }
@@ -770,7 +917,15 @@ function assignRoles(seg,tau,bs,pos){
         const bk=nearestBasket(pos[id].x,pos[id].z); r.basket=bk;
         if(bs.mode==='windup'){ r.act='pass'; r.actA=bs.act; r.k=(tau-bs.act.t0)/(bs.act.release-bs.act.t0); r.faceTo=pos[bs.act.to]; r.look=pos[bs.act.to]; }
         else if(bs.mode==='shot'){ r.act='shot'; r.actA=bs.act; r.sT=(tau-bs.act.t0); r.faceTo={x:bk.x,z:bk.z}; r.look={x:bk.x,z:bk.z,y:3.05}; }
-        else if(bs.mode==='dho'){ r.act='dhoGive'; r.actA=bs.act; r.k=(tau-bs.act.t0)/(bs.act.transfer-bs.act.t0); r.faceTo=pos[bs.act.to]; r.look=pos[bs.act.to]; }
+        else if(bs.mode==='dho'){ const a=bs.act; r.act='dhoGive'; r.actA=a; r.k=(tau-a.t0)/(a.transfer-a.t0); r.look=pos[a.to]; r.fixed=r.k>0.25;
+          if(a.giveFace==null){ // 受け手のDFにスクリーンをかける向き（いなければ受け手の進路に背を向けない向き）
+            const gp=posAt(seg,a.from,a.transfer), rp=posAt(seg,a.to,a.transfer), R=people[a.to];
+            const rd=def.find(d=>String(people[d].num)===String(R&&R.num));
+            const dp=rd?posAt(seg,rd,a.transfer):null;
+            if(dp&&Math.hypot(dp.x-gp.x,dp.z-gp.z)<4) a.giveFace=Math.atan2(dp.x-gp.x,dp.z-gp.z);
+            else { const r0=posAt(seg,a.to,a.transfer-0.3), r1=posAt(seg,a.to,a.transfer+0.1); const vx=r1.x-r0.x, vz=r1.z-r0.z; a.giveFace=Math.atan2(-vx,-vz); }
+          }
+          r.face=a.giveFace; }
         else { r.look={x:bk.x,z:bk.z,y:2.5}; if(!r.dribbling) r.faceTo={x:bk.x,z:bk.z}; }
       }
       // パスを出した直後のフォロースルー
@@ -809,7 +964,7 @@ function jumpHeight(a,sT){
 // ---------- 体：向き・姿勢・足の接地・脚IK ----------
 function updateBody(P,seg,tau,dt,p,v,r,bs){
   const st=P.st; const s=P.s;
-  const spd=Math.hypot(v.x,v.z);
+  const spd=Math.hypot(v.x,v.z); st.spd=spd;
   // --- 向き ---
   let face=null;
   if(r.face!=null) face=r.face;
@@ -826,15 +981,16 @@ function updateBody(P,seg,tau,dt,p,v,r,bs){
   else if(mode==='run' && !(r.holder&&!r.dribbling)) face=runDir;
   if(face==null) face = r.look ? Math.atan2(r.look.x-p.x,r.look.z-p.z) : st.yaw;
   if(!st.init||snap){ st.yaw=face; }
-  else { const d=angWrap(face-st.yaw), maxT=(spd>3?6:9)*dt; st.yaw+=clamp(d*Math.min(1,dt*10),-maxT,maxT); }
+  // 逆向きに走り出す時は素早く体を回す
+  else { const d=angWrap(face-st.yaw), maxT=(Math.abs(angWrap(face-st.yaw))>1.2&&spd>1&&!def?16:(spd>3?7:10))*dt; st.yaw+=clamp(d*Math.min(1,dt*10),-maxT,maxT); }
   st.x=p.x; st.z=p.z; st._spd=spd; st._mode=mode;
   // --- 姿勢の目標 ---
   const T={drop:0.035,lean:0.10,width:0.105,back:0,stagL:0,stagR:0};
-  if(mode==='run'){ T.drop=0.05; T.lean=0.12+0.035*Math.min(spd,6); T.width=0.075; }
+  if(mode==='run'){ T.drop=0.05; T.lean=0.12+0.035*Math.min(spd,6); T.width=spd>2.5?0.05:0.075; }
   if(def){ T.drop=0.19; T.lean=0.42; T.width=mode==='idle'?0.27:0.23; T.back=-0.07; if(mode==='run'){T.drop=0.06;T.width=0.08;T.lean=0.3;} }
   if(r.holder&&!r.dribbling&&(r.mode==='caught'||r.mode==='dhoGot'||r.mode==='hold')&&spd<0.4){ T.drop=0.11; T.lean=0.32; T.width=0.17; T.stagR=0.06; T.stagL=-0.03; } // トリプルスレット
-  if(r.holder&&r.dribbling){ T.drop=Math.max(T.drop,0.09); T.lean=Math.max(T.lean,0.28); if(spd<0.5){T.width=0.17;} }
-  if(r.act==='screen'){ T.drop=0.12; T.lean=0.12; T.width=0.27; T.back=-0.02; }
+  if(r.holder&&r.dribbling){ T.drop=Math.max(T.drop,0.08); T.lean=Math.max(T.lean,0.26); if(spd<0.5){T.width=0.13;} }
+  if(r.act==='screen'||r.act==='dhoGive'){ T.drop=0.12; T.lean=0.12; T.width=0.27; T.back=-0.02; }
   if(r.act==='catch'||r.act==='dhoGet'){ T.drop=Math.max(T.drop,0.07); }
   if(r.act==='pass'||r.act==='passFollow'){ T.drop=0.08; T.lean=0.28; T.width=0.14; T.stagR=0.12; T.stagL=-0.06; }
   let jump=0;
@@ -868,14 +1024,16 @@ function updateBody(P,seg,tau,dt,p,v,r,bs){
   const feetB=st.feet.map(f=>toBody(P,f.pos,new V3()));
   // 骨盤は両足の間に（横方向）、少し後ろ
   const midX=(feetB[0].x+feetB[1].x)*0.5;
-  let hipsY=0.90-post.drop+jump/s;
+  let hipsY=PELVIS0.y-post.drop+jump/s;
   // 走りの上下動
   const sw=st.feet.map(f=>f.swing?f.swing.t/f.swing.dur:null);
   const swingAmt = sw.reduce((a,u)=>u==null?a:Math.max(a,Math.sin(Math.PI*u)),0);
   hipsY += 0.025*Math.min(1,spd/4)*swingAmt;
   // 届かない場合は骨盤を下げる
-  const pelvisPos=new V3(midX*0.6, hipsY, post.back+(mode==='run'?0.02:0));
-  [1,-1].forEach((side,i)=>{ if(st.feet[i].air) return; const hj=new V3(side*0.085,-0.05,0).add(pelvisPos); const a=feetB[i]; const dh=Math.hypot(hj.x-a.x,hj.z-a.z), Lm=(LEN.th+LEN.sh)*0.975;
+  const pTarget=new V3(midX*0.6, hipsY, post.back+(mode==='run'?0.02:0));
+  if(!st.pelv||snap) st.pelv=pTarget.clone(); else st.pelv.lerp(pTarget,1-Math.exp(-dt*(jump>0.005?40:16)));
+  const pelvisPos=st.pelv.clone();
+  [1,-1].forEach((side,i)=>{ if(st.feet[i].air) return; const hj=HIPJ(side).sub(PELVIS0).add(pelvisPos); const a=feetB[i]; const dh=Math.hypot(hj.x-a.x,hj.z-a.z), Lm=(LEN.th+LEN.sh)*0.975;
     if(dh<Lm){ const maxY=a.y+Math.sqrt(Lm*Lm-dh*dh)+0.05; if(pelvisPos.y>maxY) pelvisPos.y=maxY; } });
   // 骨盤の回旋：前に出ている脚の側へ
   const fwdDiff=clamp((feetB[0].z-feetB[1].z)*1.2,-0.35,0.35);
@@ -886,6 +1044,26 @@ function updateBody(P,seg,tau,dt,p,v,r,bs){
   const chestYaw = st.chestYaw||0;
   Qb[B.spine].copy(Qb[0]).multiply(eQ(post.lean*0.35+st.accLean*0.5,-pelvisYaw*0.55+chestYaw*0.35,-roll*0.6));
   Qb[B.chest].copy(Qb[B.spine]).multiply(eQ(post.lean*0.4+st.accLean*0.5,-pelvisYaw*0.55+chestYaw*0.65,-roll*0.4));
+  // --- モーションキャプチャの歩き・走り（ゆっくりな時は手続きの足運びと混ぜる） ---
+  // 歩き出し・止まりは「両足が着いた瞬間」に切り替える（片足が浮いたまま止まらない）
+  const locoOK = MOC.walk && !(jump>0.005) && !['shot','shotFollow','screen','dhoGive'].includes(r.act);
+  const want = locoOK && spd>0.4;
+  const gPrev = !!st.gOn;
+  if(snap||st.gOn==null) st.gOn=want;
+  else if(want){ st.gOn=true; st.gOff=0; }
+  else if(st.gOn){ const g=st.gait, cOn=k=>g&&(g['c'+k]>0.35||g['ay'+k]<0.02); st.gOff=(st.gOff||0)+dt;
+    if(!locoOK || (cOn('L')&&cOn('R')&&st.gOff>0.05) || st.gOff>0.6){ st.gOn=false; st.lock=null; } }
+  const gwT = st.gOn ? 1 : 0;
+  st.gw = (st.gw==null||snap) ? gwT : lerp(st.gw,gwT,1-Math.exp(-dt*9));
+  const G = st.gOn ? gaitPose(P,v,(want?spd:Math.max(spd,0.7)),dt,!!(r.holder&&r.dribbling)) : null; st.gait=G;
+  const gStart = G && !gPrev && !snap;
+  if(G){
+    const w=st.gw;
+    Pj[0].lerp(new V3(G.hx, G.hy+(PELVIS0.y-HIPJ(1).y)-(r.type==='defense'&&mode!=='run'?0.05:0), post.back+G.hz), w);
+    const qp=quatFromLU(G.pl,G.pu,new Qt()), qc=quatFromLU(G.cl,G.cu,new Qt());
+    qc.premultiply(eQ(0,chestYaw*0.6,0));
+    Qb[0].slerp(qp,w); Qb[B.spine].slerp(qp.clone().slerp(qc,0.5),w); Qb[B.chest].slerp(qc,w);
+  }
   fk(P,B.spine); fk(P,B.chest);
   // --- 脚IK ---
   [1,-1].forEach((side,i)=>{
@@ -894,7 +1072,29 @@ function updateBody(P,seg,tau,dt,p,v,r,bs){
     const target=feetB[i].clone(); if(f.air) target.y+=jump/s*0.9;
     if(f.air && (r.act==='shot'||r.act==='shotFollow') && r.actA.layup && side<0){ target.set(-0.1,Pj[0].y-0.40,0.30); }
     const fy=f.yaw-st.yaw, ff=new V3(Math.sin(fy),0,Math.cos(fy));
-    const pole=ff.clone().addScaledVector(new V3(side,0,0),0.18+0.6*Math.max(0,st.post.width-0.12)).normalize();
+    const pole=ff.clone().addScaledVector(new V3(side,0,0),0.03+0.5*Math.max(0,st.post.width-0.2)).normalize();
+    const S=side>0?'L':'R';
+    if(G){ const w=1, a=G['a'+S];
+      const mt=new V3(Pj[L.th].x+a[0], ANK_H+G['ay'+S], Pj[L.th].z+a[2]);
+      // 接地中は床に固定（体の回転や速さの誤差で足が滑らないように）。離れる時はなめらかにモーキャプへ戻す
+      const L2=st.lock||(st.lock=[{},{}]), lk=L2[i];
+      const contact = G['c'+S]>0.35;
+      if(gStart){ lk.on=false; lk.off=new V3(feetB[i].x-mt.x,0,feetB[i].z-mt.z); }
+      if(contact && !lk.skip){
+        mt.y=Math.min(mt.y,ANK_H+0.012);
+        if(!lk.on){ lk.on=true; const m2=mt.clone(); if(lk.off){ m2.x+=lk.off.x; m2.z+=lk.off.z; } lk.w=toWorld(P,m2,new V3()); lk.w.y=0; }
+        const lb=toBody(P,lk.w,new V3());
+        // 体が離れすぎたら固定を解く（急停止など）。瞬間移動させず、なめらかに戻す
+        if(Math.hypot(lb.x-mt.x,lb.z-mt.z)>0.42){ lk.skip=true; lk.on=false; }
+        lk.off=new V3(lb.x-mt.x,0,lb.z-mt.z); mt.x=lb.x; mt.z=lb.z;
+      } else {
+        if(!contact) lk.skip=false;
+        lk.on=false;
+        if(lk.off){ lk.off.multiplyScalar(Math.exp(-dt*12)); mt.x+=lk.off.x; mt.z+=lk.off.z;
+          // 置いていかれた足は滑らせず、小さく一歩で戻す
+          if(lk.skip) mt.y=Math.max(mt.y,ANK_H+0.07*Math.min(1,Math.hypot(lk.off.x,lk.off.z)/0.15)); }
+      }
+      target.lerp(mt,w); f.pos.copy(toWorld(P,new V3(target.x,ANK_H,target.z),new V3())); f.pos.y=ANK_H*s; if(w>0.5){ f.swing=null; f.yaw=st.yaw+Math.atan2(G['f'+S][0],G['f'+S][2]); } pole.lerp(new V3(...G['k'+S]).normalize(),w).normalize(); }
     const res=ik2(Pj[L.th],target,LEN.th,LEN.sh,pole);
     quatFromAxes(L.th,res.M.clone().sub(Pj[L.th]),perp(res.p,res.M.clone().sub(Pj[L.th]).normalize()),Qb[L.th]);
     fk(P,L.sh);
@@ -905,11 +1105,15 @@ function updateBody(P,seg,tau,dt,p,v,r,bs){
     let pitch=f.pitch||0;
     if(f.air) pitch=-0.55;
     const fwd=ff.clone().multiplyScalar(Math.cos(pitch)).add(new V3(0,Math.sin(pitch),0));
-    const up=new V3(0,1,0).multiplyScalar(Math.cos(pitch)).addScaledVector(ff,-Math.sin(pitch));
+    let up=new V3(0,1,0).multiplyScalar(Math.cos(pitch)).addScaledVector(ff,-Math.sin(pitch));
+    if(G){ fwd.lerp(new V3(...G['f'+S]).normalize(),st.gw).normalize(); up=new V3(0,1,0).addScaledVector(fwd,-fwd.y).normalize(); }
     quatFromAxes(L.ft,fwd,up,Qb[L.ft]);
     // つま先：かかとが上がる時は曲げて床に沿わせる
     const toeP=Math.max(0,-pitch)*0.8*(f.air?0.3:1);
-    const tf=ff.clone().multiplyScalar(Math.cos(pitch+toeP)).add(new V3(0,Math.sin(pitch+toeP),0));
+    let tf=ff.clone().multiplyScalar(Math.cos(pitch+toeP)).add(new V3(0,Math.sin(pitch+toeP),0));
+    if(G){ fk(P,L.toe); // 足指の付け根が床に近い時は、つま先を床に沿わせる（蹴り出しで指が床に刺さらない）
+      const near=1-ss((Pj[L.toe].y-0.035)/0.04), hf=new V3(fwd.x,0,fwd.z).normalize();
+      tf=tf.clone().lerp(fwd.y<0?hf:fwd,st.gw).lerp(hf,near*st.gw*(fwd.y<0?1:0)).normalize(); }
     quatFromAxes(L.toe,tf,new V3(0,1,0),Qb[L.toe]);
     fk(P,L.toe);
   });
@@ -933,8 +1137,17 @@ function stepFeet(P,seg,tau,dt,p,v,spd,mode,r){
   st.feet.forEach(f=>{
     if(!f.swing) return;
     const sw=f.swing; sw.t+=dt; const u=clamp(sw.t/sw.dur,0,1), e=u*u*(3-2*u);
-    f.pos.set(lerp(sw.from.x,sw.to.x,e), ANK_H*s+sw.h*Math.sin(Math.PI*Math.pow(u,0.85)), lerp(sw.from.z,sw.to.z,e));
-    f.yaw=sw.fy+angWrap(sw.ty-sw.fy)*e; f.pitch=-0.45*Math.sin(Math.PI*u)*Math.min(1,spd/3);
+    const e2=u<0.5?2*u*u:1-2*(1-u)*(1-u);
+    if(sw.run){
+      const k=sw.k, back=0.24*k*s*Math.sin(Math.PI*u)*Math.pow(1-u,0.9);   // かかとの引き上げ（後ろへ）
+      const hy=sw.h*Math.sin(Math.PI*Math.pow(u,0.72));
+      f.pos.set(lerp(sw.from.x,sw.to.x,e2)-sw.dx*back, ANK_H*s+hy, lerp(sw.from.z,sw.to.z,e2)-sw.dz*back);
+      f.pitch=-1.0*k*Math.sin(Math.PI*Math.min(1,u*1.25))*(1-u)+0.12*ss((u-0.75)/0.25);
+    } else {
+      f.pos.set(lerp(sw.from.x,sw.to.x,e2), ANK_H*s+sw.h*Math.sin(Math.PI*u), lerp(sw.from.z,sw.to.z,e2));
+      f.pitch=-0.35*Math.sin(Math.PI*u)*Math.min(1,spd/3);
+    }
+    f.yaw=sw.fy+angWrap(sw.ty-sw.fy)*e;
     if(u>=1){ f.pos.copy(sw.to); f.yaw=sw.ty; f.swing=null; f.pitch=0; }
   });
   // 踏み出しの判定
@@ -953,7 +1166,7 @@ function stepFeet(P,seg,tau,dt,p,v,spd,mode,r){
   const canFly = mode==='run' && spd>2.4;
   if(other.swing && !(canFly && other.swing.t/other.swing.dur>0.5)) return;
   const side=pick===0?1:-1;
-  const dur = spd>0.35 ? (mode==='run'?clamp(0.36-0.03*spd,0.2,0.33):clamp(0.24-0.02*spd,0.15,0.22)) : 0.22;
+  const dur = spd>0.35 ? (mode==='run'?clamp(0.38-0.03*spd,0.24,0.34):clamp(0.27-0.02*spd,0.18,0.25)) : 0.26;
   const fp=shooterPos(seg,P.id,tau+dur)||p;
   const lk=mode==='run'?Math.min(0.32,0.06*spd):Math.min(0.12,0.035*spd);
   const lead=spd>0.35?{x:vh.x*lk*s, z:vh.z*lk*s}:null;
@@ -964,8 +1177,9 @@ function stepFeet(P,seg,tau,dt,p,v,spd,mode,r){
   { const minGap=(r.type==='defense'&&mode!=='run'?0.36:0.12)*s; const ob=toBody(P,other.pos,new V3()), tb=toBody(P,to,new V3());
     if(side*(tb.x-ob.x)<minGap){ tb.x=ob.x+side*minGap; const w=toWorld(P,new V3(tb.x,0,tb.z),new V3()); to.x=w.x; to.z=w.z; } }
   const toeOut = side*0.12*(r.type==='defense'?1.4:1);
-  f.swing={from:f.pos.clone(),to,t:0,dur,fy:f.yaw,ty:ty+toeOut*0+ (mode==='slide'?0:0),h:(spd>0.35?0.045+0.03*Math.min(spd,6):0.035)*s};
-  f.swing.ty = st.yaw + side*0.12;
+  const isRun=mode==='run'&&spd>1.6, kk=Math.min(1,spd/5.5);
+  f.swing={from:f.pos.clone(),to,t:0,dur,fy:f.yaw,ty,run:isRun,k:kk,dx:vh.x,dz:vh.z,h:(isRun?0.07+0.22*kk:(spd>0.35?0.045+0.02*Math.min(spd,3):0.035))*s};
+  f.swing.ty = st.yaw + side*(r.type==='defense'&&mode!=='run'?0.14:0.05);
 }
 
 // ---------- ボール ----------
@@ -998,8 +1212,9 @@ function placeBall(seg,tau,dt,bs,roles){
     } else if(r.act==='dhoGive'){
       // 受け手の来る側へ腰の高さで差し出す
       const rec=people[r.actA.to]; const rb=rec?toBody(h,new V3(rec.st.x,0,rec.st.z),new V3()):new V3(1,0,0);
-      const sd=rb.x>=0?1:-1;
-      b=new V3(sd*0.18*ss(r.k*1.5),pelY+0.16,0.3);
+      const sd=r.actA.giveSide||(r.actA.giveSide=(rb.x>=0?1:-1));
+      // 受け手側の手のひらに乗せて、体の横に差し出す
+      b=new V3(0,chestY-0.02,0.28).lerp(new V3(sd*0.40,pelY+0.30,0.16),ss(r.k/0.45));
     } else if(r.mode==='caught'||r.mode==='dhoGot'){
       const g=clamp((r.since||0)/0.35,0,1);
       b=new V3(0,chestY-0.02,0.3).lerp(new V3(-0.13,pelY+0.12,0.24),ss(g));
@@ -1065,29 +1280,42 @@ function dribbleBall(P,r,dt,seg,tau){
   const spd=Math.hypot(v.x,v.z);
   // DFがいる側と反対の手（なければ進行方向側、既定は右手）
   let want=d.hand;
-  const myDef=Object.values(people).find(D=>D.type==='defense'&&D.group.visible&&Math.hypot(D.st.x-st.x,D.st.z-st.z)<2.2);
-  if(myDef){ const lb=toBody(P,new V3(myDef.st.x,0,myDef.st.z),new V3()); if(Math.abs(lb.x)>0.15/s) want = lb.x>0?-1:1; }
-  else if(spd>0.6){ const lv=dirB(P,new V3(v.x,0,v.z)); if(Math.abs(lv.x)>0.5*spd) want = lv.x>0?1:-1; }
-  if(snap){ d.hand=want; d.phase=(tau/0.45)%1; d.cross=false; }
-  const T = spd>1.5 ? 0.38 : 0.5;
-  d.phase+=dt/T;
-  if(d.phase>=1){ d.phase-=Math.floor(d.phase); if(d.cross){ d.hand=d.next; d.cross=false; } else if(want!==d.hand && seg && dt>0){ d.cross=true; d.next=want; } }
-  const p=d.phase;
-  const pelY=P.Pj[0].y;
-  const handTop=side=>new V3(side*0.30, pelY+0.13, 0.24+0.03*Math.min(spd,5));
+  // マークしているDF（同じ番号）、いなければ一番近いDF。そのDFと反対側の手でつく
+  let myDef=Object.values(people).find(D=>D.type==='defense'&&D.group.visible&&String(D.num)===String(P.num)&&Math.hypot(D.st.x-st.x,D.st.z-st.z)<5);
+  if(!myDef){ let bd=5; Object.values(people).forEach(D=>{ if(D.type!=='defense'||!D.group.visible) return; const dd=Math.hypot(D.st.x-st.x,D.st.z-st.z); if(dd<bd){bd=dd;myDef=D;} }); }
+  if(myDef){ const lb=toBody(P,new V3(myDef.st.x,0,myDef.st.z),new V3()); if(Math.abs(lb.x)>0.06) want = lb.x>0?-1:1; }
+  // ---- 物理ベースのドリブル ----
+  // 1周期 = 押し出し（手とボールが一緒に加速して下へ）→ 落下 → 床で弾む（反発0.8）→ 上昇 → 手で受けて引き上げ（クッション）
+  const pelW=toWorld(P,P.Pj[0],new V3()).y;
+  const anchor=(side,t)=>{ // 手のひらの水平位置（その時刻の体の位置から）
+    const fwd=0.2+0.035*Math.min(spd,5), b=toWorld(P,new V3(side*0.3,0,fwd),new V3());
+    return new V3(b.x+v.x*t, 0, b.z+v.z*t); };
+  const plan=()=>{
+    const T = spd>1.5 ? 0.44 : (spd>0.4?0.5:0.56);
+    const yC = pelW + 0.06*P.s - RB;          // 受け渡しの一番上：ボール中心は腰の少し上
+    const tp=0.14*T, tc=0.2*T, tf=T-tp-tc, e=0.8;
+    const sim=v0=>{ const yR=yC-v0*tp/2; const a=0.5*G, b=v0, c=-(yR-RB); const td=(-b+Math.sqrt(b*b-4*a*c))/(2*a);
+      const vi=v0+G*td, v1=e*vi, tu=tf-td; if(tu<=0.02) return {bad:1,v0,yR,td,tu,v1,yK:RB,vk:-1}; const yK=RB+v1*tu-0.5*G*tu*tu, vk=v1-G*tu; return {v0,yR,td,tu,v1,yK,vk,err:(yC-yK)-vk*tc/2}; };
+    let lo=0.2, hi=9, r=sim(3);
+    for(let k=0;k<40;k++){ const m=(lo+hi)/2; r=sim(m); if(r.bad||r.err>0) lo=m; else hi=m; }
+    return Object.assign(r,{T,tp,tc,tf,yC});
+  };
+  if(snap||!d.pl){ d.hand=want; d.phase=(tau/0.5)%1; d.cross=false; d.pl=plan(); d.t0=tau-d.phase*d.pl.T; }
+  d.phase+=dt/d.pl.T;
+  if(d.phase>=1){ d.phase-=Math.floor(d.phase); if(d.cross){ d.hand=d.next; d.cross=false; } else if(want!==d.hand && dt>0){ d.cross=true; d.next=want; } d.pl=plan(); }
+  const pl=d.pl, tc=d.phase*pl.T;
   const fromSide=d.hand, toSide=d.cross?d.next:d.hand;
-  const vw=new V3(v.x,0,v.z);
-  const topNow=toWorld(P,handTop(fromSide),new V3());
-  const P0=topNow.clone().addScaledVector(vw,-p*T);
-  const P1=toWorld(P,handTop(toSide),new V3()).addScaledVector(vw,(1-p)*T);
-  const lead=spd>0.3?vw.clone().multiplyScalar(Math.min(0.32,0.07*spd)/spd):new V3();
-  let Pf=d.cross? toWorld(P,new V3(0,0,0.34),new V3()).addScaledVector(vw,(0.5-p)*T)
-                : topNow.clone().addScaledVector(vw,(0.5-p)*T).add(lead).add(dirW(P,new V3(fromSide*0.07,0,0.06)));
-  const yTop=topNow.y-(RB+0.015)*s;
-  if(p<0.5){ const u=p/0.5; ball.position.set(lerp(P0.x,Pf.x,u), yTop-(yTop-RB)*u*u, lerp(P0.z,Pf.z,u)); }
-  else { const u=(p-0.5)/0.5; ball.position.set(lerp(Pf.x,P1.x,u), RB+(yTop-RB)*(1-(1-u)*(1-u)), lerp(Pf.z,P1.z,u)); }
-  ball.rotation.x+=dt*6;
-  d.yTop=yTop;
+  const t1=pl.tp, t2=pl.tp+pl.td, t3=pl.tp+pl.td+pl.tu;
+  const relXZ=anchor(fromSide,t1-tc), catXZ=anchor(toSide,t3-tc);
+  let y, xz, contact=0;
+  if(tc<t1){ const u=tc/t1; y=pl.yC-(pl.yC-pl.yR)*u*u; xz=anchor(fromSide,0); contact=1; d.ph='push'; }
+  else if(tc<t2){ const t=tc-t1; y=pl.yR-pl.v0*t-0.5*G*t*t; xz=relXZ.clone().lerp(catXZ,(tc-t1)/(t3-t1)); d.ph='down'; }
+  else if(tc<t3){ const t=tc-t2; y=RB+pl.v1*t-0.5*G*t*t; xz=relXZ.clone().lerp(catXZ,(tc-t1)/(t3-t1)); d.ph='up'; }
+  else { const u=(tc-t3)/pl.tc; y=pl.yK+(pl.yC-pl.yK)*(1-(1-u)*(1-u)); xz=anchor(toSide,0); contact=1; d.ph='catch'; }
+  ball.position.set(xz.x, Math.max(RB,y), xz.z);
+  // 回転：前に転がる向き
+  ball.rotation.x+=dt*(4+spd*3);
+  d.contact=contact; d.relY=pl.yR; d.catY=pl.yK; d.yC=pl.yC; d.pt={t1,t2,t3,T:pl.T,tc};
 }
 
 // ---------- 腕・手・頭 ----------
@@ -1102,8 +1330,13 @@ function updateArms(P,r,bs,dt){
     const fi=side>0?1:0; const fB=toBody(P,st.feet[fi].pos,new V3()); const swing=clamp(fB.z*2.2,-1,1);
     const run=Math.min(1,Math.hypot(...[0,0])+ (st.feet.some(f=>f.swing)?1:0));
     const spdK=clamp((st._spd||0)/5,0,1);
-    const w=new V3(side*(0.2-0.04*spdK), lerp(0.80,0.98,spdK)+0.1*spdK*swing*0.5+(1-spdK)*(-st.post.drop*0.4), lerp(0.03,0.05,spdK)+swing*lerp(0.06,0.3,spdK));
-    return {wrist:w, pole:new V3(side*0.35,-0.3,-0.9), n:new V3(-side,0,0.2), f:new V3(0,-1,0.25+0.6*spdK)};
+    const fw=Math.max(0,swing), bk=Math.max(0,-swing);
+    const w=new V3(side*(0.24-0.05*spdK), lerp(0.80,0.93,spdK)+0.17*spdK*fw-0.03*spdK*bk+(1-spdK)*(-st.post.drop*0.4), lerp(0.03,0.06,spdK)+swing*lerp(0.06,0.3,spdK));
+    const out={wrist:w, pole:new V3(side*0.3,-0.35,-0.9), n:new V3(-side,0,0.2), f:new V3(-side*0.15*spdK,-1+0.9*spdK*fw,0.25+0.7*spdK).normalize()};
+    if(st.gait&&st.gw>0.01){ const G=st.gait, S=side>0?'L':'R', sh=Pj[ARM(side).ua];
+      const mw=new V3(sh.x+G['w'+S][0], sh.y+G['w'+S][1], sh.z+G['w'+S][2]);
+      out.wrist.lerp(mw,st.gw); out.pole.lerp(new V3(...G['e'+S]).normalize(),st.gw); out.f.lerp(new V3(...G['h'+S]).normalize(),st.gw).normalize(); }
+    return out;
   };
   const onBall=(side,dirFromBall,fingers)=>{ // 手のひらをボール表面に
     const n=dirFromBall.clone().normalize().negate();
@@ -1129,16 +1362,27 @@ function updateArms(P,r,bs,dt){
     tgt[-1]={wrist:new V3(0.07,chestY-0.05,0.19),pole:new V3(-0.9,-0.4,0),n:new V3(0,0,-1),f:new V3(1,0.1,0)}; }
   if(r.holder && ball.visible){
     if(r.dribbling){
-      const d=st.drib, hs=d.hand;
-      const top=new V3(hs*0.30,pelY+0.13,0.24); const contact=clamp(1-((d.yTop||1)-ball.position.y)/(0.16*s),0,1);
-      const palmTop=bB.clone().add(new V3(0,rb+0.012,0));
-      const wait=top.clone().add(new V3(0,-0.06*Math.sin(Math.PI*d.phase),0));
-      const palm=wait.lerp(palmTop,contact);
-      tgt[hs]={palm,n:new V3(0,-1,0),f:new V3(hs*0.15,-0.1,1).normalize(),pole:new V3(hs*0.8,-0.2,-0.6)};
-      if(d.cross){ const o=d.next; const palm2=bB.clone().add(new V3(o*(rb+0.012),0.03,0)); if(d.phase>0.55) tgt[o]={palm:palm2,n:new V3(-o,-0.3,0).normalize(),f:new V3(0,-0.2,1),pole:new V3(o*0.8,-0.4,-0.4)}; }
+      const d=st.drib, hs=d.hand, pt=d.pt||{t1:0.1,t2:0.2,t3:0.4,T:0.5,tc:0};
+      const palmOnBall=bB.clone().add(new V3(0,rb+0.014,0));
+      let palm, wristFlex=0;
+      const toB=w=>toBody(P,w,new V3());
+      if(d.ph==='push'){ palm=palmOnBall; wristFlex=clamp(pt.tc/pt.t1,0,1); }
+      else if(d.ph==='catch'){ palm=palmOnBall; wristFlex=-0.3*(1-clamp((pt.tc-pt.t3)/(pt.T-pt.t3),0,1)); }
+      else {
+        // 振り切り → 戻り（受ける高さへ）
+        const u=clamp((pt.tc-pt.t1)/(pt.t3-pt.t1),0,1);
+        const yLow=toB(new V3(0,d.relY-0.04,0)).y+rb+0.014, yCatch=toB(new V3(0,d.catY+0.03,0)).y+rb+0.014;
+        const yy = u<0.25 ? lerp(toB(new V3(0,d.relY,0)).y+rb+0.014,yLow,ss(u/0.25)) : lerp(yLow,yCatch,ss((u-0.25)/0.75));
+        const side=(d.cross&&u>0.5)?d.next:hs;
+        palm=new V3(side*0.3,yy,0.2+0.035*Math.min(st._spd||0,5));
+        wristFlex=0.6*(1-ss(u*1.5))-0.25*ss((u-0.5)*2);
+      }
+      const handSide=(d.cross&&(d.ph==='catch'||(d.ph==='up')))?d.next:hs;
+      const f=new V3(handSide*0.12,-Math.sin(wristFlex*0.9),Math.cos(wristFlex*0.9)).normalize();
+      tgt[handSide]={palm,n:new V3(0,-1,0).applyAxisAngle(new V3(1,0,0),-wristFlex*0.6).normalize(),f,pole:new V3(handSide*0.85,-0.25,-0.5)};
       // 反対の手：DFが近ければ腕でガード
-      const o=-hs; if(!d.cross && Object.values(people).some(D=>D.type==='defense'&&D.group.visible&&Math.hypot(D.st.x-st.x,D.st.z-st.z)<1.8))
-        tgt[o]={wrist:new V3(o*0.16,chestY-0.2,0.3),pole:new V3(o*1,-0.4,-0.2),n:new V3(0,0,1),f:new V3(-o*0.6,0.3,0.5)};
+      const o=-handSide; if(!d.cross && Object.values(people).some(D=>D.type==='defense'&&D.group.visible&&Math.hypot(D.st.x-st.x,D.st.z-st.z)<1.8))
+        tgt[o]={wrist:new V3(o*0.3,chestY-0.16,0.3),pole:new V3(o*1,-0.5,-0.3),n:new V3(-o*0.3,0,1).normalize(),f:new V3(o*0.15,0.55,0.6)};
     } else if(r.act==='shot'||r.act==='shotFollow'){
       const a=r.actA, sT=r.sT, rel=a.layup?LAY.release:SHOT.release;
       if(sT<rel){
@@ -1152,8 +1396,13 @@ function updateArms(P,r,bs,dt){
           tgt[1]={wrist:new V3(0.12,1.82+st.jump/s,0.24),pole:new V3(0.8,-0.5,0.2),n:new V3(-1,0,0.2),f:new V3(0,1,0.2)}; }
       }
     } else if(r.act==='dhoGive'){
-      tgt[1]=onBall(1,new V3(0,1,0),new V3(0,0,1)); tgt[-1]=onBall(-1,new V3(0,-1,0.2),new V3(0,0,1));
-      tgt[1].pole=new V3(0.7,0.2,-0.6); tgt[-1].pole=new V3(-0.7,-0.6,-0.3);
+      const sd=r.actA.giveSide||1, o=-sd;
+      if(r.k<0.35){ tgt[sd]=onBall(sd,new V3(sd*0.85,0.1,-0.5),new V3(0,1,0.5)); tgt[o]=onBall(o,new V3(o*0.85,0.1,-0.5),new V3(0,1,0.5)); }
+      else {
+        // 片手：手のひらを上にボールを乗せる／反対の腕はスクリーンのように胸の前
+        tgt[sd]=onBall(sd,new V3(sd*0.25,-0.95,-0.15),new V3(sd,0,0.35)); tgt[sd].pole=new V3(sd*0.4,-0.8,-0.3);
+        tgt[o]={wrist:new V3(-o*0.05,chestY+0.0,0.17),pole:new V3(o*0.9,-0.4,0),n:new V3(0,0,-1),f:new V3(-o,0.15,0)};
+      }
     } else {
       // 両手で保持（右手は上後ろ、左手は横）／パスは親指を下に返して押し出す
       const passK=r.act==='pass'?ss((r.k-0.45)/0.55):0;
@@ -1181,11 +1430,19 @@ function updateArms(P,r,bs,dt){
     });
   }
   // --- 鎖骨（腕を上げるとすくめる）・腕IK・手 ---
+  if(!st.arm) st.arm={};
   [1,-1].forEach(side=>{
     const A=ARM(side), g=tgt[side];
     let wrist;
     if(g.palm){ const f=perp(g.f,g.n.clone().normalize()); wrist=g.palm.clone().addScaledVector(f,-0.075).addScaledVector(g.n,-0.012); g.fN=f; }
     else wrist=g.wrist.clone();
+    // 目標が急に切り替わってもカクッとしないように補間（ボールに触れている手は速く追従）
+    const ballHand = r.holder&&r.dribbling&&side===st.drib.hand;
+    const rate = ballHand?70 : g.palm?28 : 11;
+    const sm=st.arm[side];
+    if(!sm||snap){ st.arm[side]={w:wrist.clone(),pole:g.pole.clone().normalize(),f:(g.fN||g.f).clone().normalize(),n:g.n.clone().normalize()}; }
+    else { const k=1-Math.exp(-dt*rate); sm.w.lerp(wrist,k); sm.pole.lerp(g.pole.clone().normalize(),k).normalize(); sm.f.lerp((g.fN||g.f).clone().normalize(),k).normalize(); sm.n.lerp(g.n.clone().normalize(),k).normalize(); }
+    const S2=st.arm[side]; wrist=S2.w.clone(); g.pole=S2.pole.clone(); g.fN=S2.f.clone(); g.n=S2.n.clone();
     const elev=clamp((wrist.y-1.1)/0.8,0,1);
     Qb[A.clav].copy(Qb[B.chest]).multiply(eQ(0,0,side*elev*0.25));
     fk(P,A.clav); fk(P,A.ua);
@@ -1248,10 +1505,10 @@ function updateCamera(dt){
     if(P){ const hp=toWorld(P,P.Pj[B.head].clone().add(new V3(0,0.06,0.09)),new V3());
       const hd=P.st.yaw+pov.yaw;
       camera.position.copy(hp); camera.lookAt(hp.x+Math.sin(hd)*5, hp.y-0.5, hp.z+Math.cos(hd)*5);
-      Object.values(people).forEach(Q=>{ Q.mesh.visible = Q!==P; });
+      Object.values(people).forEach(Q=>{ Q.mesh.visible = Q.hair.visible = Q.eyes.visible = Q!==P; });
     }
   }
-  if(camMode!=='pov') Object.values(people).forEach(Q=>Q.mesh.visible=true);
+  if(camMode!=='pov') Object.values(people).forEach(Q=>{ Q.mesh.visible=Q.hair.visible=Q.eyes.visible=true; });
   camera.updateProjectionMatrix();
 }
 const ptrs=new Map(); let pinch0=0,r0=0;
@@ -1322,7 +1579,11 @@ function frame(now){
   step(dt);
   requestAnimationFrame(frame);
 }
+let perfAcc=0, perfN=0;
 function step(dt,noRender){
+  ARENA.ribbons.forEach(tx=>{ tx.offset.x=(tx.offset.x+dt*0.035)%1; });
+  // 重い端末では床の映り込みを自動でオフ
+  if(!noRender && ARENA.mirror && ARENA.mirror.visible && dt>0){ perfAcc+=dt; perfN++; if(perfN>=90){ if(perfAcc/perfN>0.042){ ARENA.mirror.visible=false; ARENA.floorMat.transparent=false; ARENA.floorMat.opacity=1; ARENA.floorMat.needsUpdate=true; } perfAcc=0; perfN=0; } }
   if(playing){ t+=dt*speed; if(t>=TOTAL){ t=TOTAL; setPlaying(false); if(rec) setTimeout(()=>rec&&rec.stop(),300); } }
   const wasSnap=snap;
   const sdt = playing ? dt*speed : (wasSnap?0:0);
@@ -1340,10 +1601,12 @@ function step(dt,noRender){
   const {play:pl,src}=await loadPlay(); play=pl;
   let frames=(pl.frames||[]).filter(f=>f&&f.players&&f.players.length);
   if(!frames.length){ play=DEMO; frames=DEMO.frames; }
+  await logoReady;
+  try{ await loadModel(); await loadMocap(); }catch(e){ $('#title').firstChild.textContent='選手モデルを読み込めませんでした'; console.error(e); return; }
   setupMap(play.courtMode||'half');
   buildSegments(frames);
   $('#title').firstChild.textContent=play.name||'無題のプレー'; $('#src').textContent=src+' から読み込み';
-  scene.add(buildCourt());
+  scene.add(buildArena());
   const all={}; SEGS.forEach(s=>s.players.forEach(p=>{ all[String(p.id)]=p; }));
   Object.values(all).forEach((p,i)=>{ const P=makePerson(String(p.id),p.type,p.num??'',i); people[P.id]=P; scene.add(P.group); });
   povId=SEGS[0].holder0||Object.keys(people)[0];
@@ -1351,7 +1614,7 @@ function step(dt,noRender){
   $('#ticks').innerHTML=SEGS.map(s=>`<i style="left:${(s.start/TOTAL*100).toFixed(2)}%"></i>`).join('');
   resize(); snap=true; requestAnimationFrame(frame);
   setTimeout(()=>setPlaying(true),500);
-  window.__diq3d={get t(){return t}, set t(v){t=v;snap=true;}, step, pause:()=>setPlaying(false), TOTAL:()=>TOTAL,
+  window.__diq3d={set playing(v){playing=v;}, toWorld, B, ANKH:()=>ANK_H, get t(){return t}, set t(v){t=v;snap=true;}, step, pause:()=>setPlaying(false), TOTAL:()=>TOTAL,
     setCam:m=>document.querySelector(`#cams button[data-cam="${m}"]`).click(), orbit, people, ball, SEGS,
     only:(ids)=>{ Object.values(people).forEach(P=>{ P.group.userData.hide=!ids.includes(P.id); }); },
     focus:(id,r=3.2,az=0.6,pol=1.25,dy=0.9)=>{ const P=people[id]; orbit.tx=P.st.x; orbit.tz=P.st.z; orbit.ty=dy; orbit.r=r; orbit.az=P.st.yaw+az; orbit.pol=pol; },
