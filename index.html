@@ -34,10 +34,11 @@
 if('serviceWorker' in navigator){
   // SW本体をBlobで生成・登録
   const swCode = `
-    const CACHE_NAME = 'draw-iq-v10';
+    const CACHE_NAME = 'draw-iq-v11';
     const PRECACHE = [
       './',
-      './index.html'
+      './index.html',
+      './3d.html'
     ];
     const CDN_PATTERNS = [
       'fonts.googleapis.com',
@@ -772,6 +773,7 @@ input,textarea,select{-webkit-user-select:text;user-select:text;}
   <button class="btn success" onclick="addFrame()">📸 追加</button>
   <button class="btn" style="background:#7b1fa2;color:#fff;border-color:#7b1fa2" onclick="showVideoExportModal()">🎬</button>
   <button class="btn" style="background:#d84315;color:#fff;border-color:#d84315" onclick="showPDFChoiceModal()">📄</button>
+  <button class="btn" style="background:#0f766e;color:#fff;border-color:#0f766e;font-weight:800" onclick="open3DViewer()" title="3Dで見る">3D</button>
   <div class="sep"></div>
   <button class="btn" onclick="prevFrame()">◀</button>
   <button class="btn primary" id="btn-play" onclick="togglePlay()">▶ 再生</button>
@@ -832,6 +834,7 @@ body.embed-mode #embed-brand{ display:block; }
   <button class="primary" id="eb-play" title="再生" onclick="togglePlay()">▶</button>
   <button id="eb-next" title="次へ" onclick="nextFrame()">▮▶</button>
   <button id="eb-replay" title="最初から再生" onclick="embedReplay()">⟲</button>
+  <button id="eb-3d" title="3Dで見る" onclick="open3DViewer()">3D</button>
   <span class="eb-frame" id="eb-frame">0/0</span>
 </div>
 
@@ -1136,6 +1139,39 @@ function embedReplay(){
     setTimeout(()=>{ if(frames.length>0 && typeof togglePlay==='function') togglePlay(); }, 120);
   }catch(e){ console.error('embedReplay error', e); }
 }
+
+// ═══════════════════════════════════════
+//  3Dビューア（3d.html）連携
+//  今のフレームを localStorage に渡し、全画面の iframe で 3d.html を開く
+//  （編集中の状態を失わないよう、ページ遷移はしない）
+// ═══════════════════════════════════════
+function open3DViewer(){
+  if(!frames || frames.length===0){ alert('フレームがありません。先に「追加」ボタンでフレームを作成してください。'); return; }
+  try{ if(typeof isPlaying!=='undefined' && isPlaying) togglePlay(); }catch(e){}
+  const strip = f => { const c = JSON.parse(JSON.stringify(f)); delete c.thumbnail; delete c._hdThumb; return c; };
+  let name = '';
+  try{ const p = (plays||[]).find(p => p.id === currentPlayId); if(p) name = p.name || ''; }catch(e){}
+  if(!name){ const t = document.getElementById('eb-title'); if(window.EMBED_VIEW && t) name = t.textContent; }
+  try{
+    localStorage.setItem('diq_3d_play', JSON.stringify({name, courtMode, frames: frames.map(strip), savedAt: Date.now()}));
+  }catch(e){ alert('3D表示用のデータを保存できませんでした。'); return; }
+  let ov = document.getElementById('diq3d-overlay');
+  if(!ov){
+    ov = document.createElement('div'); ov.id = 'diq3d-overlay';
+    ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0e1116;display:none';
+    document.body.appendChild(ov);
+  }
+  ov.innerHTML = '<iframe src="3d.html?src=local&t=' + Date.now() + '" style="border:0;width:100%;height:100%;display:block" allow="fullscreen"></iframe>';
+  ov.style.display = 'block';
+}
+function close3DViewer(){
+  const ov = document.getElementById('diq3d-overlay');
+  if(ov){ ov.style.display = 'none'; ov.innerHTML = ''; }
+}
+window.addEventListener('message', e => {
+  if(e.origin !== location.origin) return;
+  if(e.data && e.data.type === 'diq3d-close') close3DViewer();
+});
 
 // ═══════════════════════════════════════
 //  STATE

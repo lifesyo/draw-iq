@@ -1,7 +1,8 @@
-const CACHE_NAME = 'draw-iq-v8';
+const CACHE_NAME = 'draw-iq-v11';
 const PRECACHE = [
   './',
-  './index.html'
+  './index.html',
+  './3d.html'
 ];
 const CDN_PATTERNS = [
   'fonts.googleapis.com',
