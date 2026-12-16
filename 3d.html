@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Draw IQ 3D</title>
-<meta name="claude:search" content="Draw IQで作ったバスケットボールのプレーを、立体の人型選手が走り・ドリブルし・パスやシュートをする3Dアニメーションで再生するビューア。俯瞰・放送風・選手目線のカメラを切り替え、フレーム送りや速度変更ができる。体育館の木の床のコートに赤と青のチームが並ぶ。作戦ボードの3D版。">
+<meta name="claude:search" content="Draw IQで作ったバスケットボールのプレーを、立体の人型選手が走り・ドリブルし・パスやシュートをする3Dアニメーションで再生するビューア。俯瞰・放送風・選手目線のカメラを切り替え、フレーム送りや速度変更ができる。FIBA規格のコートと、骨格のある人体モデルでスクリーン・ハンドオフ・シュート・ディフェンスを再現する。作戦ボードの3D版。">
 <style>
 :root{--bg:#0e1116;--panel:rgba(14,17,22,.82);--line:rgba(255,255,255,.14);--ink:#f3f4f6;--dim:#a3acb9;--acc:#22c55e;--off:#d7332b;--def:#2b55c7}
 *{box-sizing:border-box;min-width:0}
@@ -85,10 +85,17 @@ if(window.parent!==window){ document.getElementById('back').onclick=e=>{ e.preve
 <script>
 main: {
 if(!window.THREE){ document.getElementById('title').firstChild.textContent='3Dライブラリを読み込めませんでした（通信を確認してください）'; break main; }
+
 // =====================================================================
-//  Draw IQ 3D Viewer — Draw IQ の frames データをそのまま 3D で再生
+//  Draw IQ 3D Viewer v2
+//  ・人体: 解剖学的な比率の骨格 + スキンメッシュ（関節は2ボーンIKで逆曲がりなし）
+//  ・動作: 足の接地制御（滑らない）、ドリブル左右、パス/キャッチ、DHO、スクリーン、シュート、DF
+//  ・コート: FIBA公式規格（28m×15m、各ライン5cm、ゴール/ボード/リング寸法）
 // =====================================================================
 const $ = s => document.querySelector(s);
+const V3 = THREE.Vector3, Qt = THREE.Quaternion;
+const clamp=(v,a,b)=>v<a?a:v>b?b:v, lerp=(a,b,t)=>a+(b-a)*t, ss=t=>{t=clamp(t,0,1);return t*t*(3-2*t);};
+const angWrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
 const FB_CFG = {
   apiKey: "AIzaSyBO2_N8gi_fGhKv7cQv-yTMvR329d2TLSw",
   authDomain: "animation-50e1f.firebaseapp.com",
@@ -98,22 +105,22 @@ const FB_CFG = {
   appId: "1:498744153399:web:49290ed06f809a1221b6b2"
 };
 
-// ---------- サンプル（ピック&ロール → ロールマンへパス → レイアップ） ----------
-const P = (id,type,num,x,y,ball) => ({id,type,num,x,y,hasBall:!!ball});
+// ---------- サンプル（ピック&ロール → ウイングへパス → ジャンプシュート） ----------
+const P_ = (id,type,num,x,y,ball) => ({id,type,num,x,y,hasBall:!!ball});
 const DEMO = { name:'サンプル：ピック&ロール', courtMode:'half', frames:[
-  { players:[P('o1','offense',1,280,330,1),P('o2','offense',2,470,250),P('o3','offense',3,90,250),P('o4','offense',4,50,90),P('o5','offense',5,370,190),
-             P('d1','defense',1,280,298),P('d2','defense',2,440,228),P('d3','defense',3,118,226),P('d4','defense',4,78,98),P('d5','defense',5,348,168)],
-    arrows:[{atype:'screen',pts:[{x:370,y:190},{x:340,y:260},{x:312,y:312}]}] },
-  { players:[P('o1','offense',1,280,330,1),P('o2','offense',2,470,250),P('o3','offense',3,90,250),P('o4','offense',4,50,90),P('o5','offense',5,312,312),
-             P('d1','defense',1,280,298),P('d2','defense',2,440,228),P('d3','defense',3,118,226),P('d4','defense',4,78,98),P('d5','defense',5,330,285)],
-    arrows:[{atype:'dribble',pts:[{x:280,y:330},{x:335,y:300},{x:372,y:250},{x:382,y:200}]},
-            {atype:'cut',pts:[{x:312,y:312},{x:300,y:230},{x:286,y:150}]}] },
-  { players:[P('o1','offense',1,382,200,1),P('o2','offense',2,470,250),P('o3','offense',3,90,250),P('o4','offense',4,50,90),P('o5','offense',5,286,150),
-             P('d1','defense',1,362,214),P('d2','defense',2,412,205),P('d3','defense',3,150,200),P('d4','defense',4,90,105),P('d5','defense',5,335,195)],
-    arrows:[{atype:'pass',pts:[{x:382,y:200},{x:286,y:150}]}] },
-  { players:[P('o1','offense',1,382,200),P('o2','offense',2,470,250),P('o3','offense',3,90,250),P('o4','offense',4,50,90),P('o5','offense',5,286,150,1),
-             P('d1','defense',1,368,196),P('d2','defense',2,420,215),P('d3','defense',3,140,205),P('d4','defense',4,88,100),P('d5','defense',5,305,140)],
-    arrows:[{atype:'shot',pts:[{x:286,y:150},{x:280,y:72}]}] }
+  { players:[P_('o1','offense',4,280,330,1),P_('o2','offense',5,470,250),P_('o3','offense',6,90,250),P_('o4','offense',7,50,90),P_('o5','offense',8,370,190),
+             P_('d1','defense',4,280,298),P_('d2','defense',5,445,232),P_('d3','defense',6,125,228),P_('d4','defense',7,85,100),P_('d5','defense',8,345,165)],
+    arrows:[{atype:'screen',pts:[{x:370,y:190},{x:345,y:265},{x:310,y:308}]}] },
+  { players:[P_('o1','offense',4,280,330,1),P_('o2','offense',5,470,250),P_('o3','offense',6,90,250),P_('o4','offense',7,50,90),P_('o5','offense',8,310,308),
+             P_('d1','defense',4,280,298),P_('d2','defense',5,445,232),P_('d3','defense',6,125,228),P_('d4','defense',7,85,100),P_('d5','defense',8,328,282)],
+    arrows:[{atype:'dribble',pts:[{x:280,y:330},{x:335,y:300},{x:372,y:250},{x:385,y:205}]},
+            {atype:'cut',pts:[{x:310,y:308},{x:300,y:230},{x:286,y:150}]}] },
+  { players:[P_('o1','offense',4,385,205,1),P_('o2','offense',5,470,250),P_('o3','offense',6,90,250),P_('o4','offense',7,50,90),P_('o5','offense',8,286,150),
+             P_('d1','defense',4,368,220),P_('d2','defense',5,415,212),P_('d3','defense',6,160,200),P_('d4','defense',7,95,108),P_('d5','defense',8,322,168)],
+    arrows:[{atype:'pass',pts:[{x:385,y:205},{x:470,y:250}]}] },
+  { players:[P_('o1','offense',4,385,205),P_('o2','offense',5,470,250,1),P_('o3','offense',6,90,250),P_('o4','offense',7,50,90),P_('o5','offense',8,286,150),
+             P_('d1','defense',4,365,195),P_('d2','defense',5,448,232),P_('d3','defense',6,150,205),P_('d4','defense',7,92,104),P_('d5','defense',8,300,140)],
+    arrows:[{atype:'shot',pts:[{x:470,y:250},{x:290,y:80}]}] }
 ]};
 
 async function loadPlay(){
@@ -134,58 +141,64 @@ async function loadPlay(){
   return {play:DEMO, src:'サンプルプレー'};
 }
 
-// ---------- 座標系（Draw IQ と同じ） ----------
-const PX = 532/15;               // 1m あたりの Draw IQ 座標
-const isBlack = a => !a.color || a.color==='#111111' || a.color==='#111';
-let COURT_H = 520, MODE = 'half', ZC = 260;
-const W = (x,y) => ({x:(x-280)/PX, z:(y-ZC)/PX});
-let BASKETS = [];
-function setupCourt(mode){
+// =====================================================================
+//  座標変換：Draw IQ の2D座標 → FIBA規格コート（m）
+//  コート中心を原点、x=横(±7.5m)、z=縦(±14m)。上側ゴールが z<0。
+//  Draw IQ の2Dコートはゴール位置が実寸よりエンドライン寄りのため、
+//  「ゴール」と「センターライン」を基準点にして合わせる（3P/FTの位置関係を保つ）
+// =====================================================================
+const PX = 532/15;
+const RIM_Z = 14 - 1.575;      // ゴール中心の床上投影点（エンドライン内側から1.575m）
+let MODE='half', COURT_H=520, M2W=null;
+function setupMap(mode){
   MODE = mode==='full' ? 'full' : 'half';
   COURT_H = MODE==='half' ? 520 : 960;
-  ZC = COURT_H/2;
-  const bOff = 0.55*PX;
-  BASKETS = MODE==='half' ? [{base:50, dir:1}] : [{base:14, dir:1},{base:COURT_H-14, dir:-1}];
-  BASKETS.forEach(b => { b.y = b.base + b.dir*bOff; const w = W(280,b.y); b.wx=w.x; b.wz=w.z; });
+  if(MODE==='half'){ const k=RIM_Z/(506-(50+0.55*PX)); const y0=50+0.55*PX; M2W=(x,y)=>({x:(x-280)/PX, z:-RIM_Z+(y-y0)*k}); }
+  else { const k=RIM_Z/(960-14-0.55*PX-480); M2W=(x,y)=>({x:(x-280)/PX, z:(y-480)*k}); }
 }
-const nearestBasket = (x,z) => BASKETS.reduce((a,b)=> Math.hypot(b.wx-x,b.wz-z) < Math.hypot(a.wx-x,a.wz-z) ? b : a);
+const BASKETS=[{x:0,z:-RIM_Z,dir:1},{x:0,z:RIM_Z,dir:-1}];
+const nearestBasket=(x,z)=> MODE==='half' ? BASKETS[0] : (z<0?BASKETS[0]:BASKETS[1]);
 
-// ---------- 矢印パス（Draw IQ の sampleArrow と同じ catmull-rom） ----------
+// ---------- 矢印パス（world 座標で catmull-rom、弧長で等速化） ----------
 function makePath(pts){
-  if(pts.length<2){ const p=pts[0]; return ()=>p; }
-  if(pts.length===2){ const s=pts[0],e=pts[1]; return t=>({x:s.x+(e.x-s.x)*t,y:s.y+(e.y-s.y)*t}); }
-  const N=60, sm=[];
-  for(let i=0;i<=N;i++){
-    const u=i/N,ts=pts.length-1,seg=Math.min(Math.floor(u*ts),ts-1),lt=u*ts-seg;
+  if(pts.length<2){ const p=pts[0]; return {f:()=>p, len:0}; }
+  const sm=[];
+  if(pts.length===2){ for(let i=0;i<=20;i++){const t=i/20; sm.push({x:lerp(pts[0].x,pts[1].x,t),z:lerp(pts[0].z,pts[1].z,t)});} }
+  else for(let i=0;i<=80;i++){
+    const u=i/80,ts=pts.length-1,seg=Math.min(Math.floor(u*ts),ts-1),lt=u*ts-seg;
     const p0=pts[Math.max(0,seg-1)],p1=pts[seg],p2=pts[seg+1],p3=pts[Math.min(pts.length-1,seg+2)];
-    const t2=lt*lt,t3=t2*lt;
-    sm.push({x:.5*((2*p1.x)+(-p0.x+p2.x)*lt+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t3),
-             y:.5*((2*p1.y)+(-p0.y+p2.y)*lt+(2*p0.y-5*p1.y+4*p2.y-p3.y)*t2+(-p0.y+3*p1.y-3*p2.y+p3.y)*t3)});
+    const t2=lt*lt,t3=t2*lt, cr=(a,b,c,d)=>.5*((2*b)+(-a+c)*lt+(2*a-5*b+4*c-d)*t2+(-a+3*b-3*c+d)*t3);
+    sm.push({x:cr(p0.x,p1.x,p2.x,p3.x), z:cr(p0.z,p1.z,p2.z,p3.z)});
   }
-  const lens=[0]; for(let i=1;i<sm.length;i++) lens.push(lens[i-1]+Math.hypot(sm[i].x-sm[i-1].x,sm[i].y-sm[i-1].y));
+  const lens=[0]; for(let i=1;i<sm.length;i++) lens.push(lens[i-1]+Math.hypot(sm[i].x-sm[i-1].x,sm[i].z-sm[i-1].z));
   const total=lens[lens.length-1];
-  return t=>{
-    const target=t*total; let lo=0,hi=sm.length-1;
+  return {len:total, f:t=>{
+    const target=clamp(t,0,1)*total; let lo=0,hi=sm.length-1;
     while(lo<hi-1){const mid=(lo+hi)>>1; if(lens[mid]<=target)lo=mid; else hi=mid;}
     const f=lens[lo+1]>lens[lo]?(target-lens[lo])/(lens[lo+1]-lens[lo]):0;
-    return {x:sm[lo].x+(sm[lo+1].x-sm[lo].x)*f, y:sm[lo].y+(sm[lo+1].y-sm[lo].y)*f};
-  };
+    return {x:sm[lo].x+(sm[lo+1].x-sm[lo].x)*f, z:sm[lo].z+(sm[lo+1].z-sm[lo].z)*f};
+  }};
 }
-const pathLen = pts => { const f=makePath(pts); let L=0,p=f(0); for(let i=1;i<=30;i++){const q=f(i/30); L+=Math.hypot(q.x-p.x,q.y-p.y); p=q;} return L; };
+// 加速→巡航→減速（台形速度）
+function trap(u,a){ if(u<=0)return 0; if(u>=1)return 1; const vm=1/(1-a); if(u<a)return vm*u*u/(2*a); if(u>1-a){const w=1-u;return 1-vm*w*w/(2*a);} return vm*(u-a/2); }
 
-// ---------- フレーム → セグメント ----------
+// =====================================================================
+//  フレーム → セグメント（時間は秒）
+// =====================================================================
+const isBlack = a => !a.color || a.color==='#111111' || a.color==='#111';
+const isAct = t => t==='pass'||t==='handoff'||t==='shot';
 const closest = (list, pt, pred=()=>true) => { let best=null,bd=Infinity; list.forEach(p=>{ if(!pred(p))return; const d=Math.hypot(p.x-pt.x,p.y-pt.y); if(d<bd){bd=d;best=p;} }); return best; };
 function buildPAM(f){
   if(f.playerArrowMap && Object.keys(f.playerArrowMap).length) return f.playerArrowMap;
   const pam={}; const act=(f.arrows||[]).filter(isBlack);
-  act.filter(a=>!['pass','handoff','shot'].includes(a.atype)).forEach(a=>{ const b=closest(f.players,a.pts[0]); if(b&&!pam[b.id]) pam[b.id]={arrow:a,isPass:false}; });
+  act.filter(a=>!isAct(a.atype)).forEach(a=>{ const b=closest(f.players,a.pts[0]); if(b&&!pam[b.id]) pam[b.id]={arrow:a,isPass:false}; });
   act.filter(a=>a.atype==='pass'||a.atype==='handoff').forEach(a=>{ const b=closest(f.players,a.pts[0]); if(b&&!pam[b.id]) pam[b.id]={arrow:a,isPass:true}; });
   return pam;
 }
 function resultOf(f){
   if(f.resultPlayers) return f.resultPlayers;
   const out = JSON.parse(JSON.stringify(f.players)); const pam = buildPAM(f);
-  Object.entries(pam).forEach(([id,{arrow,isPass}])=>{ if(isPass)return; const p=out.find(p=>String(p.id)===String(id)); if(p){const e=arrow.pts[arrow.pts.length-1]; p.x=e.x; p.y=e.y;} });
+  Object.entries(pam).forEach(([id,{arrow,isPass}])=>{ if(isPass||isAct(arrow.atype))return; const p=out.find(p=>String(p.id)===String(id)); if(p){const e=arrow.pts[arrow.pts.length-1]; p.x=e.x; p.y=e.y;} });
   (f.arrows||[]).filter(a=>isBlack(a)&&(a.atype==='pass'||a.atype==='handoff')).forEach(a=>{
     const s=closest(out,a.pts[0],p=>p.hasBall); const r=closest(out,a.pts[a.pts.length-1],p=>p!==s);
     if(s&&r){ s.hasBall=false; r.hasBall=true; }
@@ -193,499 +206,1158 @@ function resultOf(f){
   (f.arrows||[]).filter(a=>isBlack(a)&&a.atype==='shot').forEach(()=>out.forEach(p=>p.hasBall=false));
   return out;
 }
-
-const HOLD = 0.35; // フレーム間の静止時間(秒)
+const SPD={cut:5.0, dribble:4.0, screen:3.4, move:4.4, lerp:4.2};
+const moveDur=(lenM,v)=> lenM<0.05 ? 0 : 0.45 + lenM/v;
+const HOLD=0.5;
 let SEGS=[], TOTAL=0;
+
+function posAtMove(m,tau){
+  if(!m.dur) { const p=m.path.f(1); return {x:p.x+(m.off?m.off.x*0:0), z:p.z, u:1}; }
+  const u=clamp((tau-m.t0)/m.dur,0,1), e=trap(u, Math.min(0.45, 0.45/m.dur));
+  const p=m.path.f(e);
+  return {x:p.x+(m.off?m.off.x*(1-e):0), z:p.z+(m.off?m.off.z*(1-e):0), u:e};
+}
+const posAt=(seg,id,tau)=>{ const m=seg.moves[id]; return m?posAtMove(m,tau):null; };
+
 function buildSegments(frames){
   const F = frames.map(f=>({...f, players:f.players||[], arrows:f.arrows||[]}));
   const last = F[F.length-1];
   if(last && last.arrows.some(isBlack)) F.push({players:resultOf(last), arrows:[]});
   SEGS=[]; TOTAL=0;
-  let restBall = null; // シュート後などボール保持者がいないときの位置
+  let dribbling=false, loose=null, prevScreen={};
   const n = Math.max(1, F.length-1);
   for(let i=0;i<n;i++){
-    const from = F[i], to = F[i+1] || F[i];
-    const act = from.arrows.filter(isBlack);
-    const pam = buildPAM(from);
-    const moves = {};
-    let S=false, M=false;
+    const from=F[i], to=F[i+1]||F[i];
+    const pam=buildPAM(from), act=from.arrows.filter(isBlack);
+    const moves={};
     from.players.forEach(p=>{
-      const id=String(p.id); const ent = pam[p.id] || pam[id];
-      if(ent && !ent.isPass && ent.arrow.atype!=='pass' && ent.arrow.atype!=='shot' && ent.arrow.atype!=='handoff'){
-        const a=ent.arrow; if(a.atype==='screen') S=true; else M=true;
-        moves[id]={kind:'arrow', atype:a.atype, path:makePath(a.pts), off:{x:p.x-a.pts[0].x, y:p.y-a.pts[0].y}, len:pathLen(a.pts)};
+      const id=String(p.id); const ent=pam[p.id]||pam[id];
+      const toP = to.players.find(q=>String(q.id)===id) || p;
+      const sw=M2W(p.x,p.y);
+      let m;
+      if(ent && !ent.isPass && !isAct(ent.arrow.atype)){
+        const a=ent.arrow, pw=a.pts.map(q=>M2W(q.x,q.y)), path=makePath(pw);
+        m={kind:'arrow', atype:a.atype||'move', path, off:{x:sw.x-pw[0].x, z:sw.z-pw[0].z}, lenM:path.len};
       } else {
-        const tp = to.players.find(q=>String(q.id)===id) || p;
-        moves[id]={kind:'lerp', from:{x:p.x,y:p.y}, to:{x:tp.x,y:tp.y}, len:Math.hypot(tp.x-p.x,tp.y-p.y)};
+        const tw=M2W(toP.x,toP.y);
+        m={kind:'lerp', path:makePath([sw,tw]), lenM:Math.hypot(tw.x-sw.x,tw.z-sw.z)};
       }
-      moves[id].bench = p.y > COURT_H+8 && (to.players.find(q=>String(q.id)===id)||p).y > COURT_H+8;
-      moves[id].type = p.type; moves[id].num = p.num;
+      m.bench = p.y>COURT_H+8 && toP.y>COURT_H+8;
+      m.type=p.type; m.num=p.num;
+      moves[id]=m;
     });
-    // パス・シュート
-    let holder = from.players.find(p=>p.hasBall); let curHolder = holder ? String(holder.id) : null;
+    // ---- タイミング ----
+    const arr=Object.values(moves);
+    let S_end=0, M_end=0;
+    arr.filter(m=>m.kind==='arrow'&&m.atype==='screen').forEach(m=>{ m.t0=0; m.dur=moveDur(m.lenM,SPD.screen); m.t1=m.dur; S_end=Math.max(S_end,m.t1); });
+    const hasScreen=S_end>0;
+    // 前のフレームでスクリーンをかけた選手は、味方が使い終わるまで（約0.6秒）その場で保持してからロール/ポップ
+    Object.entries(prevScreen).forEach(([id,face])=>{ const m=moves[id]; if(m){ m.holdScreen=0.6; m.screenFace=face; } });
+    arr.filter(m=>m.kind==='arrow'&&m.atype!=='screen').forEach(m=>{ m.t0=(hasScreen?Math.max(0,S_end-0.25):0)+(m.holdScreen||0); m.dur=moveDur(m.lenM,SPD[m.atype]||SPD.move); m.t1=m.t0+m.dur; M_end=Math.max(M_end,m.t1); });
+    M_end=Math.max(M_end,S_end);
+    arr.filter(m=>m.kind==='lerp').forEach(m=>{ const d=moveDur(m.lenM,SPD.lerp); m.t0=d?(m.holdScreen?m.holdScreen:0.15):0; m.dur=d?Math.max(d, M_end-0.15):0; m.t1=m.t0+m.dur; });
+    const L_end=Math.max(0,...arr.map(m=>m.t1||0));
+    // スクリーンの向き：スクリーンをかける相手DF（自分のマーク以外で最も近いDF）に胸を向ける
+    prevScreen={};
+    Object.entries(moves).filter(([id,m])=>m.kind==='arrow'&&m.atype==='screen').forEach(([id,m])=>{
+      const sp=posAtMove(m,m.t1), me=from.players.find(q=>String(q.id)===id); let best=null,bd=Infinity;
+      from.players.filter(q=>q.type==='defense'&&String(q.num)!==String(me&&me.num)).forEach(q=>{ const qp=posAtMove(moves[String(q.id)],m.t1); const d=Math.hypot(qp.x-sp.x,qp.z-sp.z); if(d<bd){bd=d;best=qp;} });
+      m.screenFace = best ? Math.atan2(best.x-sp.x,best.z-sp.z) : 0; prevScreen[id]=m.screenFace;
+    });
+    // ---- パス・DHO・シュート ----
+    const holder0=from.players.find(p=>p.hasBall); let cur=holder0?String(holder0.id):null;
     const recvIds = from.passReceiverId ? (Array.isArray(from.passReceiverId)?from.passReceiverId:[from.passReceiverId]).map(String) : [];
-    const passes=[];
-    act.filter(a=>a.atype==='pass'||a.atype==='handoff'||a.atype==='shot').forEach((a,k)=>{
-      let sender = curHolder ? from.players.find(p=>String(p.id)===curHolder) : closest(from.players,a.pts[0]);
-      if(a.atype!=='shot'){
-        const hs = closest(from.players,a.pts[0],p=>p.hasBall); if(hs) sender=hs;
-      }
-      if(!sender) return;
+    const acts=[]; let start=Math.max(0.3, M_end-0.55, S_end);
+    act.filter(a=>isAct(a.atype)).forEach((a,k)=>{
+      let sender = cur ? from.players.find(p=>String(p.id)===cur) : (closest(from.players,a.pts[0],p=>p.hasBall)||closest(from.players,a.pts[0]));
+      if(!sender) return; const sid=String(sender.id);
       if(a.atype==='shot'){
-        const e=a.pts[a.pts.length-1], w=W(e.x,e.y);
-        passes.push({kind:'shot', from:String(sender.id), basket:nearestBasket(w.x,w.z)});
-        curHolder=null;
+        const sp=posAt({moves},sid,start), bk=nearestBasket(sp.x,sp.z), dist=Math.hypot(bk.x-sp.x,bk.z-sp.z);
+        const layup = dist<2.6;
+        const p={kind:'shot', from:sid, t0:start, layup, basket:bk, release:start+(layup?0.62:0.66)};
+        p.t1=p.release+3.0; acts.push(p); cur=null; start=p.release+1.6;
       } else {
-        let rid = recvIds[k] || recvIds[0];
-        if(!rid || String(rid)===String(sender.id)){ const r=closest(to.players,a.pts[a.pts.length-1],p=>String(p.id)!==String(sender.id)); rid = r && String(r.id); }
+        let rid=recvIds[k]||recvIds[0];
+        if(!rid || rid===sid){ const r=closest(to.players,a.pts[a.pts.length-1],q=>String(q.id)!==sid); rid=r&&String(r.id); }
         if(!rid) return;
-        passes.push({kind:a.atype, from:String(sender.id), to:String(rid)});
-        curHolder=String(rid);
+        if(a.atype==='handoff'){
+          // 受け手が渡し手に最も近づく瞬間を受け渡しにする
+          let best=start+0.45, bd=Infinity;
+          for(let t=start+0.3;t<=Math.max(start+0.5,L_end+0.2);t+=0.05){ const g=posAt({moves},sid,t), r=posAt({moves},rid,t); if(!g||!r)continue; const d=Math.hypot(g.x-r.x,g.z-r.z); if(d<bd){bd=d;best=t;} }
+          const p={kind:'handoff', from:sid, to:rid, t0:best-0.55, transfer:best}; p.t1=best+0.4; acts.push(p); start=p.t1-0.1;
+        } else {
+          const rel=start+0.24, sp=posAt({moves},sid,rel), rp=posAt({moves},rid,rel+0.5);
+          const D=sp&&rp?Math.hypot(sp.x-rp.x,sp.z-rp.z):6;
+          const p={kind:'pass', from:sid, to:rid, t0:start, release:rel, arrive:rel+0.1+D/11.5}; p.t1=p.arrive+0.35; acts.push(p); start=p.t1-0.05;
+        }
+        cur=rid;
       }
     });
-    const Pp = passes.length>0, anyLerp = Object.values(moves).some(m=>m.kind==='lerp'&&m.len>2);
-    const screenWin=[0,0.5];
-    const moveWin = S ? [0.3, Pp?0.8:1] : [0, Pp?0.7:1];
-    const lerpWin = [0, (S||M) ? moveWin[1] : (Pp?0.75:1)];
-    const passWin = Pp ? ((S||M||anyLerp) ? [Math.max(0.1,moveWin[1]-0.15),1] : [0.05,0.95]) : null;
-    Object.values(moves).forEach(m=>{ m.win = m.kind==='lerp' ? lerpWin : (m.atype==='screen'?screenWin:moveWin); });
-    if(passWin){ const w=(passWin[1]-passWin[0])/passes.length; passes.forEach((p,k)=>{ p.win=[passWin[0]+k*w, passWin[0]+(k+1)*w]; }); }
-    // 長さ: 実際の速さに近づける（最大 ~5.5m/s）
-    let need = 1.6;
-    Object.values(moves).forEach(m=>{ if(m.bench) return; const sec=(m.len/PX)/5.2/(m.win[1]-m.win[0]); need=Math.max(need,sec); });
-    passes.forEach(p=>{ need=Math.max(need, (p.kind==='shot'?1.4:0.8)/(p.win[1]-p.win[0])); });
-    const dur = Math.min(need, 6);
-    const seg = {i, start:TOTAL, dur, moves, passes, holder0: holder?String(holder.id):null, restBall, players:from.players};
-    // セグメント終了後のボール位置
-    if(passes.length && passes[passes.length-1].kind==='shot'){ const b=passes[passes.length-1].basket; seg.endRest={x:b.wx, z:b.wz+b.dir*0.6}; }
-    restBall = curHolder ? null : (seg.endRest || restBall);
-    SEGS.push(seg); TOTAL += dur + HOLD;
+    const lastAct=acts.length?acts[acts.length-1].t1:0;
+    const dur=Math.max(L_end, lastAct, 0.6)+HOLD;
+    // 所持者がドリブル中のまま次へ行くか
+    const hm=holder0&&moves[String(holder0.id)];
+    const holderDribbleArrow = hm && hm.kind==='arrow' && (hm.atype==='dribble' || hm.lenM>0.3);
+    const seg={i, start:TOTAL, dur, moves, acts, holder0:holder0?String(holder0.id):null, dribbling0:dribbling, loose0:loose, players:from.players,
+      dribbleWin: holderDribbleArrow?[hm.t0,hm.t1]:null};
+    const holderActs = acts.some(a=>a.from===seg.holder0);
+    seg.liveDribble = (dribbling || holderDribbleArrow) && !holderActs;   // パス/シュートしないなら止まってもドリブル継続
+    dribbling = cur===seg.holder0 ? seg.liveDribble : false;
+    if(acts.length && acts[acts.length-1].kind==='shot'){ loose={x:acts[acts.length-1].basket.x+0.6, z:acts[acts.length-1].basket.z+acts[acts.length-1].basket.dir*1.6}; }
+    else if(cur) loose=null;
+    seg.endHolder=cur;
+    SEGS.push(seg); TOTAL+=dur;
   }
 }
-
-const ease = t => t<.5 ? 2*t*t : -1+(4-2*t)*t;
-const win = (u,w) => Math.max(0,Math.min(1,(u-w[0])/(w[1]-w[0])));
 function segAt(t){ let s=SEGS[0]; for(const g of SEGS){ if(t>=g.start) s=g; } return s; }
-function posAt(seg,id,u){
-  const m = seg.moves[id]; if(!m) return null;
-  const lt = ease(win(u,m.win));
-  if(m.kind==='arrow'){ const p=m.path(lt); return {x:p.x+m.off.x*(1-lt), y:p.y+m.off.y*(1-lt), lt}; }
-  return {x:m.from.x+(m.to.x-m.from.x)*lt, y:m.from.y+(m.to.y-m.from.y)*lt, lt};
-}
 
-// ---------- Three.js シーン ----------
-const stage = $('#stage');
-const renderer = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:false});
-renderer.setPixelRatio(Math.min(devicePixelRatio||1, 2));
-renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-renderer.outputEncoding = THREE.sRGBEncoding;
+// =====================================================================
+//  Three.js シーン
+// =====================================================================
+const stage=$('#stage');
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));
+renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+renderer.outputEncoding=THREE.sRGBEncoding;
+renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.05;
 stage.appendChild(renderer.domElement);
-const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x1a1f27);
-scene.fog = new THREE.Fog(0x1a1f27, 40, 90);
-const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 200);
-
-scene.add(new THREE.HemisphereLight(0xfff4e0, 0x3a2a1a, 0.75));
-const sun = new THREE.DirectionalLight(0xffffff, 0.85);
-sun.position.set(-8, 22, 10); sun.castShadow = true;
-sun.shadow.mapSize.set(1024,1024);
-Object.assign(sun.shadow.camera, {left:-18,right:18,top:22,bottom:-22,near:1,far:60});
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x15181e);
+scene.fog=new THREE.Fog(0x15181e,45,95);
+const camera=new THREE.PerspectiveCamera(50,1,0.05,200);
+scene.add(new THREE.HemisphereLight(0xfff6e8,0x40301f,0.7));
+const sun=new THREE.DirectionalLight(0xffffff,0.95);
+sun.position.set(-6,24,8); sun.castShadow=true; sun.shadow.mapSize.set(innerWidth<900?1024:2048,innerWidth<900?1024:2048); sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.02;
+Object.assign(sun.shadow.camera,{left:-17,right:17,top:20,bottom:-20,near:2,far:60});
 scene.add(sun); scene.add(sun.target);
+const fill=new THREE.DirectionalLight(0xdfe8ff,0.35); fill.position.set(10,12,-10); scene.add(fill);
 
-function courtTexture(){
-  const x0=-40, x1=600, y0=-40, y1=COURT_H+40, s=2;
-  const cv=document.createElement('canvas'); cv.width=(x1-x0)*s; cv.height=(y1-y0)*s;
-  const g=cv.getContext('2d'); g.scale(s,s); g.translate(-x0,-y0);
-  // 床板
-  for(let x=x0;x<x1;x+=11){ for(let y=y0;y<y1;y+=90+((x*7)%60)){ const l=58+((x*13+y*7)%9); g.fillStyle=`hsl(30,52%,${l}%)`; g.fillRect(x,y,11,95+((x*7)%60)); } }
-  g.strokeStyle='rgba(90,55,25,.18)'; g.lineWidth=.6; for(let x=x0;x<x1;x+=11){ g.beginPath(); g.moveTo(x,y0); g.lineTo(x,y1); g.stroke(); }
-  const M=14, cx=280, px=PX, topM=MODE==='half'?50:M, botM=M;
-  // コート外
-  g.fillStyle='rgba(60,30,12,.45)';
-  g.fillRect(x0,y0,x1-x0,topM-y0); g.fillRect(x0,COURT_H-botM,x1-x0,y1-COURT_H+botM);
-  g.fillRect(x0,topM,M-x0,COURT_H-botM-topM); g.fillRect(560-M,topM,x1-560+M,COURT_H-botM-topM);
-  g.lineWidth=2; g.strokeStyle='#fff';
-  const end=(baseY,dir)=>{
-    const kw=px*4.9, kh=px*4.225, bY=baseY+dir*px*0.55, ft=bY+dir*kh, r3=px*6.75, cd=px*0.9;
-    g.fillStyle='rgba(28,70,160,.88)';
-    g.fillRect(cx-kw/2, Math.min(baseY,ft), kw, Math.abs(ft-baseY));
-    g.strokeRect(cx-kw/2, Math.min(baseY,ft), kw, Math.abs(ft-baseY));
-    g.beginPath(); g.arc(cx,ft,px*1.8,0,Math.PI*2); g.stroke();
-    g.beginPath(); g.arc(cx,bY,px*1.25, dir>0?0:Math.PI, dir>0?Math.PI:Math.PI*2); g.stroke();
-    const dx=cx-(M+cd), dy=Math.sqrt(r3*r3-dx*dx), a=Math.atan2(dy*dir,-dx), b=Math.atan2(dy*dir,dx);
-    g.beginPath(); g.moveTo(M+cd,baseY); g.lineTo(M+cd,bY+dir*dy);
-    g.arc(cx,bY,r3,a,b,dir>0); g.lineTo(560-M-cd,baseY); g.stroke();
-  };
-  g.strokeRect(M,topM,560-2*M,COURT_H-topM-botM);
-  if(MODE==='half'){ end(topM,1); g.beginPath(); g.arc(cx,COURT_H-botM,px*1.8,Math.PI,0); g.stroke(); }
-  else { const hY=(topM+COURT_H-botM)/2; g.beginPath(); g.moveTo(M,hY); g.lineTo(560-M,hY); g.stroke(); g.beginPath(); g.arc(cx,hY,px*1.8,0,Math.PI*2); g.stroke(); end(topM,1); end(COURT_H-botM,-1); }
+// ---------- FIBA規格コート ----------
+function buildCourt(){
+  const g=new THREE.Group();
+  const S=64, W=19, L=32;                 // 64px/m、コート28×15 + 周囲2m
+  const cv=document.createElement('canvas'); cv.width=W*S; cv.height=L*S;
+  const c=cv.getContext('2d');
+  const X=x=>(x+W/2)*S, Z=z=>(z+L/2)*S;
+  // 床（メープル）
+  for(let x=-W/2;x<W/2;x+=0.07){ let z=-L/2-((x*137)%1.7); while(z<L/2){ const len=0.9+((x*31+z*7)%1+1)%1*1.6; const l=63+(((x*53+z*17)%7+7)%7)*0.9; c.fillStyle=`hsl(33,48%,${l}%)`; c.fillRect(X(x),Z(z),0.07*S+0.5,len*S); c.fillStyle='rgba(110,70,30,.25)'; c.fillRect(X(x),Z(z),0.07*S,1); z+=len; } }
+  // 周囲2mの境界エリア
+  const lane='#1e3f7a';
+  c.fillStyle=lane; c.fillRect(0,0,cv.width,Z(-14)); c.fillRect(0,Z(14),cv.width,cv.height-Z(14)); c.fillRect(0,Z(-14),X(-7.5),Z(14)-Z(-14)); c.fillRect(X(7.5),Z(-14),cv.width-X(7.5),Z(14)-Z(-14));
+  const LW=0.05;
+  c.strokeStyle='#ffffff'; c.fillStyle='#ffffff'; c.lineWidth=LW*S;
+  const line=(x1,z1,x2,z2)=>{ c.beginPath(); c.moveTo(X(x1),Z(z1)); c.lineTo(X(x2),Z(z2)); c.stroke(); };
+  const arc=(x,z,r,a0,a1,ccw)=>{ c.beginPath(); c.arc(X(x),Z(z),r*S,a0,a1,ccw); c.stroke(); };
+  const rect=(x1,z1,x2,z2)=>c.fillRect(X(Math.min(x1,x2)),Z(Math.min(z1,z2)),Math.abs(x2-x1)*S,Math.abs(z2-z1)*S);
+  // センターサークル（塗り：制限区域と同色）
+  const paint='#2a56a8';
+  c.fillStyle=paint; c.beginPath(); c.arc(X(0),Z(0),1.8*S,0,Math.PI*2); c.fill();
+  for(const dir of [1,-1]){ const e=-14*dir; c.fillStyle=paint; rect(-2.45,e,2.45,e+dir*5.8); }
+  c.fillStyle='#ffffff';
+  // 境界線（コートの外側に5cm）
+  rect(-7.5-LW,-14-LW,7.5+LW,-14); rect(-7.5-LW,14,7.5+LW,14+LW); rect(-7.5-LW,-14,-7.5,14); rect(7.5,-14,7.5+LW,14);
+  // センターライン（両サイドラインの外に0.15m）
+  rect(-7.65,-LW/2,7.65,LW/2);
+  arc(0,0,1.8-LW/2,0,Math.PI*2);
+  // スローインライン（スコアラーズテーブルの反対側、エンドラインから8.325m）
+  for(const dir of [1,-1]){ const z=-14*dir+dir*8.325; rect(7.5+LW,z,7.5+LW+0.15,z-dir*LW); }
+  for(const dir of [1,-1]){
+    const e=-14*dir, bz=e+dir*1.575;
+    // 制限区域（外側エッジがエンドライン中点から2.45m）
+    rect(-2.45,e,-2.45+LW,e+dir*5.8); rect(2.45-LW,e,2.45,e+dir*5.8);
+    // フリースローライン（遠い側のエッジが5.8m、制限区域の幅まで延長）
+    rect(-2.45,e+dir*5.8,2.45,e+dir*(5.8-LW));
+    // フリースローサークル（半径1.8m外側エッジ、コート側の半円）
+    const fz=e+dir*(5.8-LW/2);
+    if(dir>0) arc(0,fz,1.8-LW/2,0,Math.PI,false); else arc(0,fz,1.8-LW/2,Math.PI,0,false);
+    // リバウンドポジション（制限区域の外側、1.75m・0.85m・ニュートラルゾーン0.40m・0.85m・0.85m）
+    for(const sx of [-1,1]){
+      const xo=sx*2.45, xw=sx*(2.45+0.10);
+      const mark=d=>rect(xo,e+dir*d,xw,e+dir*(d+LW));
+      mark(1.75); rect(xo,e+dir*(1.75+LW+0.85),xw,e+dir*(1.75+LW+0.85+0.40)); mark(1.75+LW+0.85+0.40+0.85); mark(1.75+LW+0.85+0.40+0.85+LW+0.85);
+    }
+    // 3ポイントライン（サイドラインから0.9m、半径6.75m外側エッジ）
+    const r3=6.75-LW/2, xs=7.5-0.9-LW/2, dz=Math.sqrt(r3*r3-xs*xs);
+    c.beginPath(); c.moveTo(X(-xs),Z(e)); c.lineTo(X(-xs),Z(bz+dir*dz));
+    const a0=Math.atan2(dir*dz,-xs), a1=Math.atan2(dir*dz,xs);
+    c.arc(X(0),Z(bz),r3*S,a0,a1,dir>0); c.lineTo(X(xs),Z(e)); c.stroke();
+    // ノーチャージセミサークル（内側半径1.25m＋0.375mの平行線、エンドラインから1.2mで終わる）
+    const rn=1.25+LW/2;
+    if(dir>0) arc(0,bz,rn,0,Math.PI,false); else arc(0,bz,rn,Math.PI,0,false);
+    line(-rn,bz,-rn,e+dir*1.2); line(rn,bz,rn,e+dir*1.2);
+  }
   const tex=new THREE.CanvasTexture(cv); tex.encoding=THREE.sRGBEncoding; tex.anisotropy=renderer.capabilities.getMaxAnisotropy();
-  const geo=new THREE.PlaneGeometry((x1-x0)/PX,(y1-y0)/PX);
-  const mesh=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({map:tex,roughness:.55,metalness:0}));
-  mesh.rotation.x=-Math.PI/2; const c=W((x0+x1)/2,(y0+y1)/2); mesh.position.set(c.x,0,c.z); mesh.receiveShadow=true;
-  return mesh;
+  const floor=new THREE.Mesh(new THREE.PlaneGeometry(W,L), new THREE.MeshStandardMaterial({map:tex,roughness:.42,metalness:0}));
+  floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; g.add(floor);
+  // 体育館
+  const apron=new THREE.Mesh(new THREE.PlaneGeometry(40,52), new THREE.MeshStandardMaterial({color:0x5b4129,roughness:.85}));
+  apron.rotation.x=-Math.PI/2; apron.position.y=-0.005; apron.receiveShadow=true; g.add(apron);
+  const wallM=new THREE.MeshStandardMaterial({color:0x2f3540,roughness:.95}), bandM=new THREE.MeshStandardMaterial({color:0x1d3a7a,roughness:.8});
+  [[0,-26,0,40],[0,26,Math.PI,40],[-20,0,Math.PI/2,52],[20,0,-Math.PI/2,52]].forEach(([x,z,r,len])=>{
+    const w=new THREE.Mesh(new THREE.PlaneGeometry(len,12),wallM); w.position.set(x,6,z); w.rotation.y=r; g.add(w);
+    const b=new THREE.Mesh(new THREE.PlaneGeometry(len,1.1),bandM); b.position.set(x*0.998,1.2,z*0.998); b.rotation.y=r; g.add(b);
+  });
+  // ベンチ（サイドライン外側2m以上）
+  const benchM=new THREE.MeshStandardMaterial({color:0x2b2f36,roughness:.7});
+  for(const sz of [-1,1]){ const b=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.45,6),benchM); b.position.set(-7.5-2.6,0.225,sz*7.5); b.castShadow=true; g.add(b); }
+  const table=new THREE.Mesh(new THREE.BoxGeometry(0.7,0.8,5),new THREE.MeshStandardMaterial({color:0x14284f,roughness:.6})); table.position.set(-7.5-2.5,0.4,0); g.add(table);
+  BASKETS.forEach(b=>g.add(buildHoop(b)));
+  return g;
 }
-function hoop(b){
-  const g=new THREE.Group(); const dir=b.dir;
-  const orange=new THREE.MeshStandardMaterial({color:0xff6a13,roughness:.4,metalness:.3});
-  const white=new THREE.MeshStandardMaterial({color:0xf5f5f5,roughness:.3,transparent:true,opacity:.92});
-  const dark=new THREE.MeshStandardMaterial({color:0x30343c,roughness:.6,metalness:.4});
-  const rim=new THREE.Mesh(new THREE.TorusGeometry(0.23,0.012,8,32),orange); rim.rotation.x=Math.PI/2; rim.position.set(b.wx,3.05,b.wz); g.add(rim);
-  const net=new THREE.Mesh(new THREE.CylinderGeometry(0.23,0.15,0.42,14,3,true),new THREE.MeshBasicMaterial({color:0xffffff,wireframe:true,transparent:true,opacity:.7}));
-  net.position.set(b.wx,2.84,b.wz); g.add(net);
-  const bz=b.wz-dir*0.38;
-  const board=new THREE.Mesh(new THREE.BoxGeometry(1.8,1.05,0.04),white); board.position.set(b.wx,3.42,bz); g.add(board);
-  const sq=new THREE.Mesh(new THREE.PlaneGeometry(0.59,0.45),new THREE.MeshBasicMaterial({color:0xff3b1f,wireframe:true})); sq.position.set(b.wx,3.27,bz+dir*0.025); if(dir<0) sq.rotation.y=Math.PI; g.add(sq);
-  const arm=new THREE.Mesh(new THREE.BoxGeometry(0.12,0.12,1.4),dark); arm.position.set(b.wx,3.42,bz-dir*0.72); g.add(arm);
-  const pole=new THREE.Mesh(new THREE.BoxGeometry(0.22,3.5,0.22),dark); pole.position.set(b.wx,1.75,bz-dir*1.4); pole.castShadow=true; g.add(pole);
-  const base=new THREE.Mesh(new THREE.BoxGeometry(1.2,0.5,1.4),new THREE.MeshStandardMaterial({color:0x1f3a8a,roughness:.7})); base.position.set(b.wx,0.25,bz-dir*1.6); base.castShadow=true; g.add(base);
-  rim.castShadow=board.castShadow=true;
+// ---------- FIBA規格ゴール ----------
+function buildHoop(b){
+  const g=new THREE.Group(), dir=b.dir, e=-14*dir;           // エンドライン内側の z
+  const face=e+dir*1.20;                                       // ボード前面（エンドラインから1.2m）
+  const glass=new THREE.MeshPhysicalMaterial({color:0xffffff,transparent:true,opacity:.22,roughness:.05,metalness:0,clearcoat:1});
+  const white=new THREE.MeshStandardMaterial({color:0xffffff,roughness:.4});
+  const orange=new THREE.MeshStandardMaterial({color:0xe8590c,roughness:.35,metalness:.55});
+  const padM=new THREE.MeshStandardMaterial({color:0x1d3a7a,roughness:.8});
+  const steel=new THREE.MeshStandardMaterial({color:0x3a3f47,roughness:.5,metalness:.5});
+  const bw=1.80,bh=1.05,bt=0.0125, by0=2.90;
+  const board=new THREE.Mesh(new THREE.BoxGeometry(bw,bh,bt),glass); board.position.set(0,by0+bh/2,face-dir*bt/2); g.add(board);
+  // 外枠（白50mm）と内側の長方形（外寸590×450mm、下辺の上端がリング上端と同じ高さ）
+  const bar=(w,h,x,y)=>{ const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,0.004),white); m.position.set(x,y,face+dir*0.002); g.add(m); };
+  bar(bw,0.05,0,by0+bh-0.025); bar(bw,0.05,0,by0+0.025); bar(0.05,bh,-bw/2+0.025,by0+bh/2); bar(0.05,bh,bw/2-0.025,by0+bh/2);
+  const ry=3.05; bar(0.59,0.05,0,ry-0.025); bar(0.59,0.05,0,ry-0.025+0.45-0.05+0.0); bar(0.05,0.45,-0.295+0.025,ry-0.05+0.225); bar(0.05,0.45,0.295-0.025,ry-0.05+0.225);
+  // ボード下端パッド
+  const pad=new THREE.Mesh(new THREE.BoxGeometry(bw+0.05,0.05,0.06),padM); pad.position.set(0,by0-0.025,face-dir*0.02); g.add(pad);
+  // リング（内径450mm、鋼棒18mm、上端3.05m、ボード前面からリング内側まで151mm）
+  const rc=face+dir*(0.151+0.225);
+  const ring=new THREE.Mesh(new THREE.TorusGeometry(0.225+0.009,0.009,10,48),orange); ring.rotation.x=Math.PI/2; ring.position.set(0,ry-0.009,rc); ring.castShadow=true; g.add(ring);
+  const brk=new THREE.Mesh(new THREE.BoxGeometry(0.14,0.06,0.16),orange); brk.position.set(0,ry-0.04,face+dir*0.08); g.add(brk);
+  // ネット（12ループ、長さ0.42m）
+  const net=[], loops=12, rows=6, nl=0.42;
+  const np=(j,i)=>{ const t=i/rows, r=lerp(0.234,0.15,Math.pow(t,0.8)), a=(j+(i%2)*0.5)/loops*Math.PI*2; return new V3(Math.cos(a)*r, ry-0.01-t*nl, rc+Math.sin(a)*r); };
+  for(let i=0;i<rows;i++) for(let j=0;j<loops;j++){ const p=np(j,i); net.push(p, np(j+((i%2)?1:0),i+1)); net.push(p, np(j-((i%2)?0:1),i+1)); }
+  g.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(net), new THREE.LineBasicMaterial({color:0xffffff,transparent:true,opacity:.85})));
+  // 支柱（エンドライン外側から2m以上離す）＋アーム＋パッド
+  const postZ=e-dir*(0.05+2.0+0.15);
+  const post=new THREE.Mesh(new THREE.BoxGeometry(0.35,2.6,0.3),padM); post.position.set(0,1.3,postZ); post.castShadow=true; g.add(post);
+  const base=new THREE.Mesh(new THREE.BoxGeometry(1.6,0.45,2.4),padM); base.position.set(0,0.225,postZ-dir*0.9); base.castShadow=true; g.add(base);
+  const mast=new THREE.Mesh(new THREE.BoxGeometry(0.18,1.3,0.18),steel); mast.position.set(0,3.2,postZ); g.add(mast);
+  const armLen=Math.abs(face-postZ)-bt;
+  const arm=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.2,armLen),padM); arm.position.set(0,3.35,(face-dir*bt+postZ)/2); arm.castShadow=true; g.add(arm);
+  // ショットクロック
+  const sc=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.32,0.2),new THREE.MeshStandardMaterial({color:0x111111,emissive:0x220000})); sc.position.set(0,by0+bh+0.28,face-dir*0.15); g.add(sc);
   return g;
 }
 
-// ---------- 人型モデル（関節つき） ----------
-const G = {
-  torso:new THREE.CylinderGeometry(0.17,0.14,0.5,12), pelvis:new THREE.CylinderGeometry(0.16,0.17,0.2,12),
-  head:new THREE.SphereGeometry(0.11,16,12), hair:new THREE.SphereGeometry(0.118,16,10,0,Math.PI*2,0,Math.PI*0.55),
-  tail:new THREE.SphereGeometry(0.06,10,8), neck:new THREE.CylinderGeometry(0.045,0.05,0.08,8),
-  uarm:new THREE.CylinderGeometry(0.045,0.04,0.28,8), farm:new THREE.CylinderGeometry(0.038,0.032,0.25,8), hand:new THREE.SphereGeometry(0.045,8,6),
-  thigh:new THREE.CylinderGeometry(0.075,0.058,0.44,10), shin:new THREE.CylinderGeometry(0.055,0.045,0.44,10), foot:new THREE.BoxGeometry(0.095,0.065,0.25),
-  sock:new THREE.CylinderGeometry(0.048,0.048,0.12,8)
-};
-const mat = c => new THREE.MeshStandardMaterial({color:c,roughness:.75});
-const TEAM = { offense:{jersey:mat(0xd7332b), shorts:mat(0xb8261f), label:'#d7332b'}, defense:{jersey:mat(0x2b55c7), shorts:mat(0x1f3f99), label:'#2b55c7'} };
-const SKINS=[0xf1c9a5,0xe8b98f,0xd9a57b,0xf3d2b3].map(mat), HAIR=mat(0x1b1410), SHOE=mat(0xf2f2f2), SOCK=mat(0xffffff);
-const add=(parent,geo,m,y=0,x=0,z=0)=>{ const o=new THREE.Mesh(geo,m); o.position.set(x,y,z); o.castShadow=true; parent.add(o); return o; };
-const joint=(parent,x,y,z)=>{ const j=new THREE.Group(); j.position.set(x,y,z); parent.add(j); return j; };
+// =====================================================================
+//  人体モデル（骨格＋スキンメッシュ）
+//  身長1.60m基準（Drillis & Contini の身体部位比率）。身長は選手ごとに拡大縮小。
+// =====================================================================
+const ARM_A=0.09;
+const ad=side=>new V3(side*Math.sin(ARM_A),-Math.cos(ARM_A),0);
+const SH=side=>new V3(side*0.175,1.31,-0.015);
+const LEN={ua:0.298, fa:0.234, hand:0.17, th:0.395, sh:0.392};
+const EL=side=>SH(side).addScaledVector(ad(side),LEN.ua), WR=side=>EL(side).addScaledVector(ad(side),LEN.fa), FT=side=>WR(side).addScaledVector(ad(side),LEN.hand);
+const HIPJ=side=>new V3(side*0.085,0.85,0), KNEE=side=>new V3(side*0.085,0.455,0.004), ANK=side=>new V3(side*0.085,0.063,-0.004), TOE=side=>new V3(side*0.085,0.022,0.135);
+const BDEF=[
+  ['pelvis',-1,new V3(0,0.90,0)], ['spine',0,new V3(0,1.00,-0.01)], ['chest',1,new V3(0,1.15,-0.015)], ['neck',2,new V3(0,1.355,-0.02)], ['head',3,new V3(0,1.46,-0.005)],
+  ['clavL',2,new V3(0.025,1.335,-0.01)], ['uarmL',5,SH(1)], ['farmL',6,EL(1)], ['handL',7,WR(1)],
+  ['clavR',2,new V3(-0.025,1.335,-0.01)], ['uarmR',9,SH(-1)], ['farmR',10,EL(-1)], ['handR',11,WR(-1)],
+  ['thighL',0,HIPJ(1)], ['shinL',13,KNEE(1)], ['footL',14,ANK(1)], ['toeL',15,TOE(1)],
+  ['thighR',0,HIPJ(-1)], ['shinR',17,KNEE(-1)], ['footR',18,ANK(-1)], ['toeR',19,TOE(-1)],
+];
+const B={}; BDEF.forEach((b,i)=>B[b[0]]=i);
+const ARM=side=>side>0?{clav:B.clavL,ua:B.uarmL,fa:B.farmL,hand:B.handL}:{clav:B.clavR,ua:B.uarmR,fa:B.farmR,hand:B.handR};
+const LEG=side=>side>0?{th:B.thighL,sh:B.shinL,ft:B.footL,toe:B.toeL}:{th:B.thighR,sh:B.shinR,ft:B.footR,toe:B.toeR};
+const REST_OFF=BDEF.map(([n,p,pos])=>p<0?pos.clone():pos.clone().sub(BDEF[p][2]));
+// 各ボーンの基準軸（a: 骨の向き、b: 関節が向く側）
+const AX={};
+[1,-1].forEach(s=>{
+  const L=LEG(s), A=ARM(s);
+  AX[L.th]={a:KNEE(s).sub(HIPJ(s)).normalize(), b:new V3(0,0,1)};
+  AX[L.sh]={a:ANK(s).sub(KNEE(s)).normalize(), b:new V3(0,0,1)};
+  AX[L.ft]={a:new V3(0,0,1), b:new V3(0,1,0)}; AX[L.toe]={a:new V3(0,0,1), b:new V3(0,1,0)};
+  AX[A.ua]={a:ad(s), b:new V3(0,0,-1)}; AX[A.fa]={a:ad(s), b:new V3(0,0,-1)};
+  AX[A.hand]={a:ad(s), b:new V3(-s,0,0)};      // b = 手のひらの向き（内側）
+});
+const _m0=new THREE.Matrix4(), _m1=new THREE.Matrix4(), _x=new V3(), _y=new V3(), _z=new V3();
+function basisMat(a,b,m){ _x.copy(a).normalize(); _z.crossVectors(_x,b).normalize(); _y.crossVectors(_z,_x); return m.makeBasis(_x,_y,_z); }
+function quatFromAxes(i,a1,b1,out){ basisMat(AX[i].a,AX[i].b,_m0); basisMat(a1,b1,_m1); _m0.transpose(); _m1.multiply(_m0); return out.setFromRotationMatrix(_m1); }
 
+function linColor(h){ return new THREE.Color(h).convertSRGBToLinear(); }
+function buildBodyGeometry(C){
+  const pos=[],nor=[],col=[],si=[],sw=[],idx=[];
+  const addV=(p,n,c,w)=>{
+    pos.push(p.x,p.y,p.z); nor.push(n.x,n.y,n.z); col.push(c.r,c.g,c.b);
+    w=w.filter(a=>a[1]>0.001).sort((a,b)=>b[1]-a[1]).slice(0,4); const t=w.reduce((s,a)=>s+a[1],0)||1;
+    for(let k=0;k<4;k++){ si.push(w[k]?w[k][0]:0); sw.push(w[k]?w[k][1]/t:0); }
+    return pos.length/3-1;
+  };
+  function tube(A,Bp,rings,front,wf,cf,N=18){
+    const u=Bp.clone().sub(A), L=u.length(); u.normalize();
+    const e1=new V3().crossVectors(u,front).normalize(), e2=new V3().crossVectors(e1,u).normalize();
+    const base=pos.length/3;
+    rings.forEach(r=>{ for(let k=0;k<N;k++){
+      const th=k/N*Math.PI*2, c=Math.cos(th), s=Math.sin(th), r2=s>=0?r.f:(r.b!=null?r.b:r.f);
+      const p=A.clone().addScaledVector(u,r.s*L).addScaledVector(e1,(r.o1||0)+r.w*c).addScaledVector(e2,(r.o2||0)+r2*s);
+      const n=e1.clone().multiplyScalar(c/r.w).addScaledVector(e2,s/r2).normalize();
+      addV(p,n,cf(r.s,p,s),wf(r.s,p)); } });
+    for(let j=0;j<rings.length-1;j++) for(let k=0;k<N;k++){ const a=base+j*N+k, b=base+j*N+(k+1)%N; idx.push(a,a+N,b, b,a+N,b+N); }
+    const cap=(r,sgn,ring)=>{ const p=A.clone().addScaledVector(u,r.s*L+sgn*Math.min(r.w,r.f)*0.55).addScaledVector(e1,r.o1||0).addScaledVector(e2,r.o2||0);
+      const ci=addV(p,u.clone().multiplyScalar(sgn),cf(r.s,p,0),wf(r.s,p)); const rb=base+ring*N;
+      for(let k=0;k<N;k++){ if(sgn<0) idx.push(ci,rb+(k+1)%N,rb+k); else idx.push(ci,rb+k,rb+(k+1)%N); } };
+    cap(rings[0],-1,0); cap(rings[rings.length-1],1,rings.length-1);
+  }
+  function ellipsoid(c,rx,ry,rz,wf,cf,keep=()=>true,lat=16,lon=22,rotX=0){
+    const q=new Qt().setFromAxisAngle(new V3(1,0,0),rotX), grid=[];
+    for(let i=0;i<=lat;i++){ const v=i/lat*Math.PI, row=[]; for(let j=0;j<=lon;j++){
+      const uu=j/lon*Math.PI*2, l=new V3(rx*Math.sin(v)*Math.cos(uu), ry*Math.cos(v), rz*Math.sin(v)*Math.sin(uu));
+      if(!keep(l)){ row.push(-1); continue; }
+      const n=new V3(l.x/(rx*rx),l.y/(ry*ry),l.z/(rz*rz)).normalize().applyQuaternion(q), p=l.clone().applyQuaternion(q).add(c);
+      row.push(addV(p,n,cf(p,l),wf(p,l))); } grid.push(row); }
+    for(let i=0;i<lat;i++) for(let j=0;j<lon;j++){ const a=grid[i][j],b=grid[i+1][j],c2=grid[i][j+1],d=grid[i+1][j+1]; if(a>=0&&b>=0&&c2>=0) idx.push(a,b,c2); if(b>=0&&d>=0&&c2>=0) idx.push(b,d,c2); }
+  }
+  const W=(...a)=>a;  // [[bone,w],...]
+  // ---- 胴体 ----
+  const torsoRows=[ // y, 半幅, 前, 後
+    [0.745,0.10,0.065,0.07],[0.79,0.155,0.085,0.105],[0.86,0.172,0.09,0.122],[0.93,0.158,0.086,0.108],
+    [1.00,0.135,0.082,0.09],[1.05,0.127,0.082,0.085],[1.11,0.133,0.09,0.086],[1.17,0.145,0.103,0.09],
+    [1.23,0.152,0.095,0.09],[1.285,0.168,0.078,0.086],[1.325,0.135,0.062,0.075],[1.36,0.065,0.05,0.055]];
+  const y0=0.745,y1=1.36;
+  tube(new V3(0,y0,-0.012),new V3(0,y1,-0.012),torsoRows.map(r=>({s:(r[0]-y0)/(y1-y0),w:r[1],f:r[2],b:r[3]})),new V3(0,0,1),
+    (s,p)=>{ const y=p.y; let w;
+      if(y<=0.93) w=[[B.pelvis,1]];
+      else if(y<1.04){const t=ss((y-0.93)/0.11); w=[[B.pelvis,1-t],[B.spine,t]];}
+      else if(y<1.14){const t=ss((y-1.04)/0.10); w=[[B.spine,1-t],[B.chest,t]];}
+      else if(y<1.33) w=[[B.chest,1]];
+      else {const t=ss((y-1.33)/0.04)*0.5; w=[[B.chest,1-t],[B.neck,t]];}
+      if(y<0.84){ const k=0.55*clamp((0.84-y)/0.08,0,1)*clamp(Math.abs(p.x)/0.07,0,1); w=w.map(a=>[a[0],a[1]*(1-k)]); w.push([p.x>0?B.thighL:B.thighR,k]); }
+      if(y>1.22&&Math.abs(p.x)>0.115){ const k=0.4*clamp((Math.abs(p.x)-0.115)/0.05,0,1)*clamp((y-1.22)/0.07,0,1); w=w.map(a=>[a[0],a[1]*(1-k)]); w.push([p.x>0?B.uarmL:B.uarmR,k]); }
+      return w; },
+    (s,p,sn)=>{ const y=p.y; if(y<0.935) return C.shorts; if(y>1.345) return C.skin;
+      if(y>1.20&&Math.abs(p.x)>0.142) return C.skin;          // ノースリーブの袖ぐり
+      if(y>1.285&&p.z>0.02&&Math.abs(p.x)<0.075) return C.skin; // 襟ぐり
+      if(Math.abs(y-0.94)<0.012) return C.trim; return C.jersey; },22);
+  // ---- 首・頭 ----
+  tube(new V3(0,1.33,-0.02),new V3(0,1.47,-0.008),[{s:0,w:0.05,f:0.05},{s:0.5,w:0.046,f:0.046},{s:1,w:0.045,f:0.045}],new V3(0,0,1),
+    s=>s<0.6?[[B.neck,1-s*0.5],[B.chest,s<0.2?0.4:0]]:[[B.neck,0.6],[B.head,0.4]], ()=>C.skin,12);
+  const HC=new V3(0,1.51,0.012);
+  ellipsoid(HC,0.073,0.104,0.092,()=>[[B.head,1]],(p,l)=>C.skin,l=>true,18,24);
+  ellipsoid(new V3(0,1.515,0.004),0.078,0.108,0.097,()=>[[B.head,1]],()=>C.hair,
+    l=>{ const fy=l.y/0.108, fz=l.z/0.097; if(fz>0.35&&fy<0.45) return false; if(fy<-0.15&&fz>-0.25) return false; if(fy<-0.75) return false; return true; },18,24);
+  ellipsoid(new V3(0,1.49,-0.112),0.032,0.075,0.03,()=>[[B.head,0.7],[B.neck,0.3]],()=>C.hair,()=>true,10,12,0.35);
+  [-1,1].forEach(s=>{
+    ellipsoid(new V3(s*0.029,1.518,0.087),0.011,0.007,0.006,()=>[[B.head,1]],()=>C.eye,()=>true,6,8);
+    ellipsoid(new V3(s*0.03,1.534,0.091),0.016,0.0035,0.004,()=>[[B.head,1]],()=>C.hair,()=>true,4,8);
+    ellipsoid(new V3(s*0.072,1.505,0.002),0.012,0.025,0.016,()=>[[B.head,1]],()=>C.skin,()=>true,6,8);
+  });
+  ellipsoid(new V3(0,1.497,0.101),0.011,0.02,0.013,()=>[[B.head,1]],()=>C.skin,()=>true,6,8);
+  ellipsoid(new V3(0,1.468,0.093),0.016,0.004,0.005,()=>[[B.head,1]],()=>C.lip,()=>true,4,8);
+  // ---- 腕 ----
+  [1,-1].forEach(side=>{
+    const A=ARM(side), s0=SH(side), e=EL(side), w=WR(side), f=FT(side), d=ad(side);
+    tube(s0.clone().addScaledVector(d,-0.045),e,[{s:-0.02,w:0.03,f:0.03},{s:0.06,w:0.054,f:0.056,b:0.054},{s:0.22,w:0.049,f:0.05},{s:0.5,w:0.04,f:0.046,b:0.042},{s:0.8,w:0.035,f:0.037},{s:1,w:0.033,f:0.033}],new V3(0,0,1),
+      s=>{ const w=[[A.ua,1]]; if(s<0.25) w.push([B.chest,0.5*(1-s/0.25)]); if(s>0.85) w.push([A.fa,0.5*ss((s-0.85)/0.15)]); return w; },()=>C.skin,16);
+    tube(e,w,[{s:0,w:0.033,f:0.034},{s:0.22,w:0.035,f:0.038},{s:0.6,w:0.028,f:0.03},{s:1,w:0.019,f:0.026}],new V3(0,0,1),
+      s=>{ const w=[[A.fa,1]]; if(s<0.12) w.push([A.ua,0.5*(1-s/0.12)]); if(s>0.88) w.push([A.hand,0.5*ss((s-0.88)/0.12)]); return w; },()=>C.skin,14);
+    tube(w,f,[{s:0,w:0.019,f:0.026},{s:0.15,w:0.016,f:0.038},{s:0.5,w:0.014,f:0.041},{s:0.62,w:0.012,f:0.04},{s:0.88,w:0.009,f:0.034},{s:1,w:0.006,f:0.022}],new V3(0,0,1),
+      s=>s<0.1?[[A.hand,0.7],[A.fa,0.3]]:[[A.hand,1]],()=>C.skin,12);
+    const tb=w.clone().addScaledVector(d,0.03).add(new V3(-side*0.006,0,0.03)), te=w.clone().addScaledVector(d,0.1).add(new V3(-side*0.012,0,0.05));
+    tube(tb,te,[{s:0,w:0.011,f:0.012},{s:1,w:0.007,f:0.008}],new V3(1,0,0),()=>[[A.hand,1]],()=>C.skin,8);
+  });
+  // ---- 脚 ----
+  [1,-1].forEach(side=>{
+    const L=LEG(side), h=HIPJ(side), k=KNEE(side), a=ANK(side);
+    tube(h.clone().add(new V3(side*0.008,0.07,0)),k,[{s:-0.02,w:0.06,f:0.06},{s:0.05,w:0.09,f:0.095,b:0.1},{s:0.3,w:0.082,f:0.083,b:0.088},{s:0.34,w:0.077,f:0.079,b:0.083},{s:0.62,w:0.064,f:0.066},{s:0.9,w:0.052,f:0.054},{s:1,w:0.05,f:0.05}],new V3(0,0,1),
+      s=>{ const w=[[L.th,1]]; if(s<0.2) w.push([B.pelvis,0.5*(1-s/0.2)]); if(s>0.88) w.push([L.sh,0.5*ss((s-0.88)/0.12)]); return w; },
+      s=>s<0.31?C.shorts:(s<0.335?C.trim:C.skin),18);
+    tube(k,a,[{s:0,w:0.05,f:0.051,b:0.052},{s:0.1,w:0.048,f:0.05,b:0.056},{s:0.3,w:0.05,f:0.047,b:0.066},{s:0.52,w:0.042,f:0.042,b:0.05},{s:0.74,w:0.034,f:0.034,b:0.036},{s:0.9,w:0.031,f:0.031},{s:1,w:0.03,f:0.03}],new V3(0,0,1),
+      s=>{ const w=[[L.sh,1]]; if(s<0.1) w.push([L.th,0.5*(1-s/0.1)]); if(s>0.9) w.push([L.ft,0.5*ss((s-0.9)/0.1)]); return w; },
+      s=>s>0.7?C.sock:C.skin,16);
+    // バッシュ（かかと→つま先）
+    tube(new V3(a.x,0,a.z-0.075),new V3(a.x,0,a.z+0.195),[
+      {s:0,w:0.034,f:0.07,b:0.0,o2:0.0},{s:0.12,w:0.043,f:0.1,b:0.0},{s:0.35,w:0.047,f:0.085,b:0.0},{s:0.6,w:0.05,f:0.06,b:0.0},{s:0.85,w:0.046,f:0.04,b:0.0},{s:1,w:0.03,f:0.025,b:0.0}].map(r=>({...r,b:0.004})),
+      new V3(0,1,0),
+      (s,p)=>s<0.68?(s<0.12?[[L.ft,0.75],[L.sh,0.25]]:[[L.ft,1]]):[[L.ft,1-ss((s-0.68)/0.1)],[L.toe,ss((s-0.68)/0.1)]],
+      (s,p)=>p.y<0.016?C.sole:(s<0.2&&p.y>0.07?C.trim:C.shoe),16);
+    tube(new V3(a.x,0.05,a.z-0.02),new V3(a.x,0.11,a.z-0.01),[{s:0,w:0.042,f:0.048},{s:1,w:0.037,f:0.04}],new V3(0,0,1),()=>[[L.ft,0.7],[L.sh,0.3]],()=>C.shoe,14);
+  });
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));
+  g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));
+  g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
+  g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(si,4));
+  g.setAttribute('skinWeight',new THREE.Float32BufferAttribute(sw,4));
+  g.setIndex(idx);
+  return g;
+}
+const TEAM={ offense:{jersey:'#d23a2e',shorts:'#b52b22',trim:'#ffffff',label:'#d7332b',num:'#ffffff'}, defense:{jersey:'#f4f4f4',shorts:'#e9e9e9',trim:'#1f3f99',label:'#2b55c7',num:'#1f3f99'} };
+const SKIN=['#e9b994','#dfab83','#f1c8a6','#d39a72','#e6b38c'];
+function numberTex(num,color,bg){
+  const c=document.createElement('canvas'); c.width=128; c.height=128; const g=c.getContext('2d');
+  g.fillStyle=color; g.font='bold 96px "Arial Black",Arial,sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(String(num),64,70);
+  const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; return t;
+}
 function labelSprite(num,color){
   const c=document.createElement('canvas'); c.width=c.height=128; const g=c.getContext('2d');
-  g.fillStyle=color; g.beginPath(); g.arc(64,64,56,0,Math.PI*2); g.fill();
-  g.lineWidth=8; g.strokeStyle='#fff'; g.stroke();
-  g.fillStyle='#fff'; g.font='bold 70px Arial,sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(String(num),64,68);
+  g.fillStyle=color; g.beginPath(); g.arc(64,64,56,0,Math.PI*2); g.fill(); g.lineWidth=8; g.strokeStyle='#fff'; g.stroke();
+  g.fillStyle='#fff'; g.font='bold 66px Arial,sans-serif'; g.textAlign='center'; g.textBaseline='middle'; g.fillText(String(num),64,68);
   const tex=new THREE.CanvasTexture(c); tex.encoding=THREE.sRGBEncoding;
-  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,transparent:true})); s.scale.set(0.42,0.42,1); s.renderOrder=10; return s;
+  const s=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,transparent:true})); s.scale.set(0.36,0.36,1); s.renderOrder=10; return s;
+}
+function makePerson(id,type,num,idx){
+  const T=TEAM[type]||TEAM.offense;
+  const C={jersey:linColor(T.jersey),shorts:linColor(T.shorts),trim:linColor(T.trim),skin:linColor(SKIN[idx%SKIN.length]),hair:linColor('#1a1410'),
+    eye:linColor('#1b1512'),lip:linColor('#b8685c'),sock:linColor('#f6f6f6'),shoe:linColor(type==='defense'?'#22356e':'#f2f2f2'),sole:linColor('#3b3b3b')};
+  const geo=buildBodyGeometry(C);
+  const mat=new THREE.MeshStandardMaterial({vertexColors:true,roughness:0.62,metalness:0,side:THREE.DoubleSide,skinning:true});
+  const mesh=new THREE.SkinnedMesh(geo,mat); mesh.castShadow=true; mesh.receiveShadow=true; mesh.frustumCulled=false;
+  const bones=BDEF.map(([n])=>{ const b=new THREE.Bone(); b.name=n; return b; });
+  BDEF.forEach(([n,p],i)=>{ bones[i].position.copy(REST_OFF[i]); if(p<0) mesh.add(bones[i]); else bones[p].add(bones[i]); });
+  const group=new THREE.Group(); group.add(mesh);
+  mesh.updateMatrixWorld(true); mesh.bind(new THREE.Skeleton(bones));
+  // 背番号（胸ボーンに付ける）
+  const nt=numberTex(num,T.num), nm=new THREE.MeshBasicMaterial({map:nt,transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2});
+  const back=new THREE.Mesh(new THREE.PlaneGeometry(0.17,0.17),nm); back.position.set(0,0.04,-0.098); back.rotation.y=Math.PI; bones[B.chest].add(back);
+  const front=new THREE.Mesh(new THREE.PlaneGeometry(0.09,0.09),nm); front.position.set(0.0,0.02,0.105); bones[B.chest].add(front);
+  const label=labelSprite(num,T.label); label.position.set(0,2.0,0); group.add(label);
+  const h=1.56+((Number(num)||idx)*37%13)/100;      // 1.56〜1.68m
+  const P={id,type,num,group,mesh,bones,label,s:h/1.6,
+    Qb:BDEF.map(()=>new Qt()), Pj:BDEF.map(()=>new V3()),
+    st:{yaw:0, init:false, post:{drop:0.03,lean:0.08,width:0.105,back:0,stagL:0,stagR:0}, feet:[null,null], drib:{hand:-1,phase:0,cross:false,next:-1}, chestYaw:0, look:new V3(), jump:0, lastBall:null}};
+  return P;
 }
 
-function makePerson(type,num,idx){
-  const T=TEAM[type]||TEAM.offense, skin=SKINS[idx%SKINS.length];
-  const root=new THREE.Group(); root.scale.setScalar(0.94);
-  const hips=joint(root,0,1.0,0);
-  add(hips,G.pelvis,T.shorts,-0.02);
-  const spine=joint(hips,0,0.06,0);
-  add(spine,G.torso,T.jersey,0.25);
-  const neck=joint(spine,0,0.52,0); add(neck,G.neck,skin,0.03);
-  const head=joint(neck,0,0.15,0); add(head,G.head,skin); add(head,G.hair,HAIR,0.01,0,-0.008); add(head,G.tail,HAIR,-0.02,0,-0.13);
-  const arm=(side)=>{ const sh=joint(spine,side*0.205,0.46,0); add(sh,G.uarm,skin,-0.14);
-    const el=joint(sh,0,-0.28,0); add(el,G.farm,skin,-0.125); const hand=joint(el,0,-0.27,0); add(hand,G.hand,skin); return {sh,el,hand}; };
-  const leg=(side)=>{ const th=joint(hips,side*0.095,-0.06,0); add(th,G.thigh,skin,-0.22); add(th,G.thigh,T.shorts,-0.1).scale.set(1.12,0.45,1.12);
-    const kn=joint(th,0,-0.44,0); add(kn,G.shin,skin,-0.2); add(kn,G.sock,SOCK,-0.36);
-    const ft=joint(kn,0,-0.44,0); add(ft,G.foot,SHOE,-0.03,0,0.05); return {th,kn,ft}; };
-  const L=arm(1), R=arm(-1), LL=leg(1), RL=leg(-1);
-  const label=labelSprite(num,T.label); label.position.set(0,2.15,0); root.add(label);
-  return {root,hips,spine,neck,head,L,R,LL,RL,label,type,
-    st:{x:0,z:0,heading:0,phase:Math.random()*6,jump:0}, pose:null};
+// =====================================================================
+//  ボール（女子6号：周囲約72cm）
+// =====================================================================
+const RB=0.1146;
+function ballTexture(){
+  const c=document.createElement('canvas'); c.width=512; c.height=256; const g=c.getContext('2d');
+  g.fillStyle='#c65a1e'; g.fillRect(0,0,512,256);
+  for(let i=0;i<5000;i++){ g.fillStyle=`rgba(${Math.random()<.5?80:255},${Math.random()<.5?30:140},0,.08)`; g.fillRect(Math.random()*512,Math.random()*256,2,2); }
+  g.strokeStyle='#1c0f08'; g.lineWidth=6;
+  g.beginPath(); g.moveTo(0,128); g.lineTo(512,128); g.stroke();
+  [128,384].forEach(x=>{ g.beginPath(); g.moveTo(x,0); g.lineTo(x,256); g.stroke(); });
+  [0,256].forEach(x0=>{ g.beginPath(); for(let y=0;y<=256;y+=4){ const x=x0+128+Math.sin(y/256*Math.PI)*70*(x0?-1:1); y?g.lineTo(x,y):g.moveTo(x,y);} g.stroke(); });
+  const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; return t;
+}
+const ball=new THREE.Mesh(new THREE.SphereGeometry(RB,28,20),new THREE.MeshStandardMaterial({map:ballTexture(),roughness:.75}));
+ball.castShadow=true; scene.add(ball);
+
+// =====================================================================
+//  動作制御
+// =====================================================================
+let people={}, play=null, t=0, playing=false, speed=1, camMode='orbit', povId=null, snap=true, showLabels=true;
+const G=9.81, ANK_H=0.063;
+const tv1=new V3(),tv2=new V3(),tv3=new V3();
+const yawRot=(v,yaw)=>{ const c=Math.cos(yaw),s=Math.sin(yaw); return {x:v.x*c+v.z*s, z:-v.x*s+v.z*c}; };
+function toBody(P,w,out){ const st=P.st; const dx=(w.x-st.x)/P.s, dz=(w.z-st.z)/P.s, c=Math.cos(st.yaw), s=Math.sin(st.yaw); return out.set(dx*c-dz*s, w.y/P.s, dx*s+dz*c); }
+function toWorld(P,b,out){ const st=P.st, c=Math.cos(st.yaw), s=Math.sin(st.yaw); return out.set(st.x+(b.x*c+b.z*s)*P.s, b.y*P.s, st.z+(-b.x*s+b.z*c)*P.s); }
+const dirW=(P,b)=>{ const c=Math.cos(P.st.yaw), s=Math.sin(P.st.yaw); return new V3(b.x*c+b.z*s, b.y, -b.x*s+b.z*c); };
+const dirB=(P,w)=>{ const c=Math.cos(P.st.yaw), s=Math.sin(P.st.yaw); return new V3(w.x*c-w.z*s, w.y, w.x*s+w.z*c); };
+
+// 2ボーンIK：A→(中間関節)→T。pole は中間関節が向く方向。屈曲は 0〜155° に制限（逆曲がりなし）
+function ik2(A,T,l1,l2,pole){
+  const d=T.clone().sub(A); let L=d.length(); const u=L>1e-6?d.divideScalar(L):new V3(0,-1,0);
+  const minL=Math.sqrt(l1*l1+l2*l2-2*l1*l2*Math.cos(0.44)); L=clamp(L,minL,(l1+l2)*0.9995);
+  const ca=clamp((l1*l1+L*L-l2*l2)/(2*l1*L),-1,1), sa=Math.sqrt(1-ca*ca);
+  const p=pole.clone().addScaledVector(u,-pole.dot(u)); if(p.lengthSq()<1e-8) p.set(0,0,1).addScaledVector(u,-u.z); p.normalize();
+  const M=A.clone().addScaledVector(u,l1*ca).addScaledVector(p,l1*sa), E=A.clone().addScaledVector(u,L);
+  return {M,E,p};
+}
+function perp(v,a){ const r=v.clone().addScaledVector(a,-v.dot(a)); if(r.lengthSq()<1e-8){ r.set(0,0,1).addScaledVector(a,-a.z); if(r.lengthSq()<1e-8) r.set(1,0,0).addScaledVector(a,-a.x); } return r.normalize(); }
+const eQ=(x,y,z)=>new Qt().setFromEuler(new THREE.Euler(x,y,z,'YXZ'));
+
+// ---------- 1フレームの評価 ----------
+function evaluate(time, dt){
+  const seg=segAt(time), tau=time-seg.start, lt=Math.min(tau, seg.dur);
+  // ---- 1. 位置・速度（データから解析的に） ----
+  const list=Object.values(people);
+  const pos={}, vel={};
+  list.forEach(P=>{
+    const m=seg.moves[P.id];
+    if(!m||m.bench){ P.group.visible=false; return; }
+    P.group.visible=true;
+    const a=shooterPos(seg,P.id,lt-0.05), b=shooterPos(seg,P.id,lt+0.05), c=shooterPos(seg,P.id,lt);
+    pos[P.id]={x:c.x,z:c.z}; vel[P.id]={x:(b.x-a.x)/0.1, z:(b.z-a.z)/0.1};
+  });
+  // ---- 2. ボールの状態・各選手の役割 ----
+  const bs=ballState(seg,lt);
+  const roles=assignRoles(seg,lt,bs,pos);
+  // ---- 3. ぶつからないように（スクリーナーは動かない） ----
+  const ids=Object.keys(pos);
+  for(let it=0;it<2;it++) for(let i=0;i<ids.length;i++) for(let j=i+1;j<ids.length;j++){
+    const A=pos[ids[i]],Bp=pos[ids[j]], dx=Bp.x-A.x, dz=Bp.z-A.z, d=Math.hypot(dx,dz), mind=0.5;
+    if(d<mind&&d>1e-4){ const wa=roles[ids[i]].fixed?0:1, wb=roles[ids[j]].fixed?0:1; if(!wa&&!wb)continue; const k=(mind-d)/d/(wa+wb);
+      A.x-=dx*k*wa; A.z-=dz*k*wa; Bp.x+=dx*k*wb; Bp.z+=dz*k*wb; }
+  }
+  // ---- 4. 体（向き・姿勢・足・脚） ----
+  list.forEach(P=>{ if(!P.group.visible) return; updateBody(P,seg,lt,dt,pos[P.id],vel[P.id],roles[P.id],bs); });
+  // ---- 5. ボール位置 ----
+  placeBall(seg,lt,dt,bs,roles);
+  // ---- 6. 腕・手・頭 ----
+  list.forEach(P=>{ if(!P.group.visible) return; updateArms(P,roles[P.id],bs,dt); applyBones(P); });
+  snap=false;
+  return seg;
 }
 
-// ---------- ポーズ ----------
-const KEYS=['hipsY','spX','spY','nkX','lsX','lsZ','leX','rsX','rsZ','reX','ltX','ltZ','lkX','rtX','rtZ','rkX','jump'];
-function targetPose(st){
-  const p={}; const spd=st.speed, run=Math.min(1,spd/6), moving=spd>0.35;
-  let c = st.def ? 0.5 : (st.hasBall&&!moving ? 0.32 : 0.1);
-  if(st.action==='screen') c=0.3;
-  let A = moving ? 0.2+0.75*run : 0;
-  const ph=st.phase;
-  const shuffle = st.def && moving && spd<3.6 && st.action!=='catch';
-  if(shuffle){ A=0; c=0.55; }
-  p.ltX=-c-A*Math.sin(ph); p.rtX=-c+A*Math.sin(ph);
-  p.lkX=2*c+(moving&&!shuffle? 0.2+1.3*run*Math.max(0,Math.cos(ph)) :0);
-  p.rkX=2*c+(moving&&!shuffle? 0.2+1.3*run*Math.max(0,-Math.cos(ph)) :0);
-  p.ltZ= shuffle? 0.16+0.13*Math.sin(ph) : (st.def?0.12:(st.action==='screen'?0.2:0.03));
-  p.rtZ=-p.ltZ;
-  p.hipsY = 1.0 - 0.88*(1-Math.cos(c)) + (moving&&!shuffle ? 0.045*run*Math.abs(Math.cos(ph)) : 0) - (shuffle?0.02*Math.abs(Math.sin(ph)):0);
-  p.spX = 0.04 + 0.28*run + 0.55*c; p.nkX = -p.spX*0.7; p.spY=0;
-  // 腕: 基本は走りのスイング
-  const sw = moving&&!shuffle ? 0.25+0.8*run : 0;
-  p.lsX= sw*Math.sin(ph); p.rsX=-sw*Math.sin(ph); p.lsZ=0.08; p.rsZ=-0.08; p.leX=-(0.25+1.1*run); p.reX=p.leX;
-  if(st.def){ p.lsX=-0.35; p.rsX=-0.35; p.lsZ=0.95; p.rsZ=-0.95; p.leX=-0.75; p.reX=-0.75; }
-  if(st.hasBall && st.dribble){
-    const d=Math.sin(st.time*Math.PI*2*2.1);
-    p.rsX=-0.55+0.22*d; p.rsZ=-0.22; p.reX=-0.55+0.25*d;
-    if(!moving){ p.lsX=-0.6; p.lsZ=0.35; p.leX=-1.0; }
-  } else if(st.hasBall && !st.action){
-    p.rsX=-0.5; p.rsZ=0.05; p.reX=-1.15; p.lsX=-0.75; p.lsZ=-0.32; p.leX=-1.2;
+// ボールの持ち主・飛行状態
+function ballState(seg,tau){
+  const bs={holder:seg.holder0, mode:'hold', flight:null, loose:seg.loose0?{...seg.loose0,still:true}:null, dribbling:false};
+  // ドリブル判定（所持者）
+  const h=seg.holder0;
+  if(h){
+    const dw=seg.dribbleWin;
+    let dr = seg.dribbling0;
+    if(dw){ if(tau>=dw[0]-0.05) dr = tau<=dw[1] || seg.liveDribble; }
+    bs.dribbling=dr;
   }
-  if(st.action==='hold'||st.action==='catch'){ p.lsX=p.rsX=-1.15; p.lsZ=-0.22; p.rsZ=0.22; p.leX=p.reX=-0.95; }
-  if(st.action==='pass'){ const k=st.aT; p.lsX=p.rsX=-1.2-0.3*k; p.lsZ=-0.22+0.12*k; p.rsZ=0.22-0.12*k; p.leX=p.reX=-1.1+1.0*k; p.spX+=0.12*k; }
-  if(st.action==='screen'){ p.lsX=p.rsX=-0.55; p.lsZ=-0.35; p.rsZ=0.35; p.leX=p.reX=-1.9; }
-  if(st.action==='shoot'){
-    const k=st.aT; // 0-1
-    const up = Math.min(1,k/0.25);
-    p.rsX=-0.9-1.8*up; p.rsZ=-0.05; p.reX=-1.5+(k>0.35?1.3*Math.min(1,(k-0.35)/0.15):0);
-    p.lsX=-0.9-1.6*up; p.lsZ=-0.25; p.leX=-1.4;
-    const crouch = k<0.2 ? k/0.2 : Math.max(0,1-(k-0.2)/0.08);
-    p.ltX=p.rtX=-0.45*crouch; p.lkX=p.rkX=0.9*crouch; p.hipsY=1.0-0.88*(1-Math.cos(0.45*crouch));
-    p.spX=0.05+0.25*crouch; p.nkX=-0.1;
-    p.jump = (k>0.2&&k<0.6) ? 0.42*Math.sin(Math.PI*(k-0.2)/0.4) : 0;
+  for(const a of seg.acts){
+    if(tau<a.t0) break;
+    if(a.kind==='pass'){
+      if(a.from===bs.holder) bs.dribbling=false;
+      if(tau<a.release){ bs.holder=a.from; bs.mode='windup'; bs.act=a; }
+      else if(tau<a.arrive){ bs.holder=null; bs.flight={kind:'pass',a,k:(tau-a.release)/(a.arrive-a.release)}; }
+      else { bs.holder=a.to; bs.mode='caught'; bs.since=tau-a.arrive; bs.act=a; bs.dribbling=false; }
+    } else if(a.kind==='handoff'){
+      if(a.from===bs.holder) bs.dribbling=false;
+      if(tau<a.transfer){ bs.holder=a.from; bs.mode='dho'; bs.act=a; }
+      else { bs.holder=a.to; bs.mode='dhoGot'; bs.since=tau-a.transfer; bs.act=a; bs.dribbling=false; }
+    } else if(a.kind==='shot'){
+      if(a.from===bs.holder) bs.dribbling=false;
+      if(tau<a.release){ bs.holder=a.from; bs.mode='shot'; bs.act=a; }
+      else { bs.holder=null; bs.flight={kind:'shot',a,tf:tau-a.release}; }
+    }
   }
-  if(p.jump===undefined) p.jump=0;
+  // 受けた後に動いていればドリブル開始
+  if(bs.holder && (bs.mode==='caught'||bs.mode==='dhoGot')){
+    const m=seg.moves[bs.holder]; const p0=posAt(seg,bs.holder,tau-0.1), p1=posAt(seg,bs.holder,tau+0.1);
+    if(m&&p0&&p1&&Math.hypot(p1.x-p0.x,p1.z-p0.z)>0.08 && bs.since>(bs.mode==='dhoGot'?0.1:0.3)) bs.dribbling=true;
+  }
+  return bs;
+}
+
+// 役割：向く先・姿勢・アクション
+function assignRoles(seg,tau,bs,pos){
+  const roles={};
+  const off=Object.keys(pos).filter(id=>people[id].type!=='defense'), def=Object.keys(pos).filter(id=>people[id].type==='defense');
+  // マッチアップ（同じ番号、なければ最寄り）
+  const man={};
+  def.forEach(d=>{ const D=people[d]; let m=off.find(o=>String(people[o].num)===String(D.num)); if(!m){ let bd=Infinity; off.forEach(o=>{const dd=Math.hypot(pos[o].x-pos[d].x,pos[o].z-pos[d].z); if(dd<bd){bd=dd;m=o;}}); } man[d]=m; });
+  const ballPos = bs.holder&&pos[bs.holder] ? pos[bs.holder] : (people.__ball?{x:ball.position.x,z:ball.position.z}:null);
+  Object.keys(pos).forEach(id=>{
+    const P=people[id], m=seg.moves[id], r={type:P.type, act:null, fixed:false, look:null, face:null};
+    // スクリーン
+    if(m&&((m.kind==='arrow'&&m.atype==='screen' && tau>=m.t1-0.12)||(m.holdScreen&&tau<m.holdScreen))){
+      r.act='screen'; r.fixed=true;
+      if(m.screenFace==null){ // スクリーンをかける相手（自分のマーク以外で一番近いDF）
+        const sp=posAtMove(m,m.t1); let best=null,bd=Infinity;
+        def.forEach(d=>{ const dd=Math.hypot(pos[d].x-sp.x,pos[d].z-sp.z); if(man[d]!==id && dd<bd){bd=dd;best=d;} });
+        const tp=best?posAt(seg,best,m.t1):null;
+        m.screenFace = tp ? Math.atan2(tp.x-sp.x,tp.z-sp.z) : 0;
+      }
+      r.face=m.screenFace;
+    }
+    if(P.type==='defense'){
+      const mm=man[id]; r.man=mm;
+      r.onBall = bs.holder && mm===bs.holder;
+      const mp=mm&&pos[mm];
+      if(r.onBall && mp) r.faceTo=mp;
+      else if(mp && ballPos){ const a1=Math.atan2(mp.x-pos[id].x,mp.z-pos[id].z), a2=Math.atan2(ballPos.x-pos[id].x,ballPos.z-pos[id].z); r.face=a1+angWrap(a2-a1)*0.5; }
+      else if(ballPos) r.faceTo=ballPos;
+      // シュートチェック
+      if(bs.holder&&bs.mode==='shot'&&mm===bs.holder){ r.act='contest'; r.shotAct=bs.act; }
+      if(bs.flight&&bs.flight.kind==='shot'&&bs.flight.a.from===mm&&bs.flight.tf<0.6){ r.act='contest'; r.shotAct=bs.flight.a; }
+      r.look = ballPos;
+    } else {
+      r.look = ballPos;
+      if(id===bs.holder){
+        r.holder=true; r.dribbling=bs.dribbling; r.mode=bs.mode; r.since=bs.since;
+        const bk=nearestBasket(pos[id].x,pos[id].z); r.basket=bk;
+        if(bs.mode==='windup'){ r.act='pass'; r.actA=bs.act; r.k=(tau-bs.act.t0)/(bs.act.release-bs.act.t0); r.faceTo=pos[bs.act.to]; r.look=pos[bs.act.to]; }
+        else if(bs.mode==='shot'){ r.act='shot'; r.actA=bs.act; r.sT=(tau-bs.act.t0); r.faceTo={x:bk.x,z:bk.z}; r.look={x:bk.x,z:bk.z,y:3.05}; }
+        else if(bs.mode==='dho'){ r.act='dhoGive'; r.actA=bs.act; r.k=(tau-bs.act.t0)/(bs.act.transfer-bs.act.t0); r.faceTo=pos[bs.act.to]; r.look=pos[bs.act.to]; }
+        else { r.look={x:bk.x,z:bk.z,y:2.5}; if(!r.dribbling) r.faceTo={x:bk.x,z:bk.z}; }
+      }
+      // パスを出した直後のフォロースルー
+      seg.acts.forEach(a=>{
+        if(a.kind==='pass'&&a.from===id&&tau>=a.release&&tau<a.release+0.45){ r.act='passFollow'; r.k=(tau-a.release)/0.45; r.faceTo=pos[a.to]; }
+        if(a.kind==='pass'&&a.to===id&&tau>=a.release-0.35&&tau<a.arrive){ r.act='catch'; r.actA=a; r.faceTo=pos[a.from]; r.look=pos[a.from]; }
+        if(a.kind==='handoff'&&a.to===id&&tau>=a.transfer-0.45&&tau<a.transfer){ r.act='dhoGet'; r.actA=a; r.look=pos[a.from]; }
+        if(a.kind==='shot'&&a.from===id&&tau>=a.release&&tau<a.release+1.2){ r.act='shotFollow'; r.actA=a; r.sT=tau-a.t0; const bk=a.basket; r.faceTo={x:bk.x,z:bk.z}; r.look={x:bk.x,z:bk.z,y:3.05}; }
+      });
+    }
+    roles[id]=r;
+  });
+  return roles;
+}
+
+// シュート動作のタイムライン（秒）
+const SHOT={dip:0.30, rise:0.48, takeoff:0.44, release:0.66, land:0.94};
+const LAY={takeoff:0.36, release:0.62, land:0.95};
+// レイアップ：ギャザーの2歩でリングへ前進し、片足で踏み切る
+function layupAdv(seg,a,sT){
+  if(!a.layup||sT<=0) return 0;
+  if(a._tot==null){ const p0=posAt(seg,a.from,a.t0); a._dir={x:a.basket.x-p0.x,z:a.basket.z-p0.z}; const d=Math.hypot(a._dir.x,a._dir.z)||1; a._dir.x/=d; a._dir.z/=d; a._tot=clamp(d-0.75,0.3,1.5); }
+  const k = sT<LAY.takeoff ? 0.72*ss(sT/LAY.takeoff) : 0.72+0.28*clamp((sT-LAY.takeoff)/(LAY.land-LAY.takeoff),0,1);
+  return a._tot*k;
+}
+function shooterPos(seg,id,tau){
+  const p=posAt(seg,id,tau); if(!p) return p;
+  for(const a of seg.acts){ if(a.kind==='shot'&&a.layup&&a.from===id&&tau>=a.t0){ const adv=layupAdv(seg,a,tau-a.t0); return {x:p.x+a._dir.x*adv, z:p.z+a._dir.z*adv, u:p.u}; } }
   return p;
 }
-function applyPose(P,tp,k){
-  if(!P.pose){ P.pose={...tp}; } else KEYS.forEach(key=>{ P.pose[key]+= (tp[key]-P.pose[key])*k; });
-  const q=P.pose;
-  P.hips.position.y=q.hipsY; P.root.position.y=q.jump*0.94;
-  P.spine.rotation.set(q.spX,q.spY,0); P.neck.rotation.x=q.nkX;
-  P.L.sh.rotation.set(q.lsX,0,q.lsZ); P.L.el.rotation.x=q.leX;
-  P.R.sh.rotation.set(q.rsX,0,q.rsZ); P.R.el.rotation.x=q.reX;
-  P.LL.th.rotation.set(q.ltX,0,q.ltZ); P.LL.kn.rotation.x=q.lkX; P.LL.ft.rotation.x=-(q.ltX+q.lkX);
-  P.RL.th.rotation.set(q.rtX,0,q.rtZ); P.RL.kn.rotation.x=q.rkX; P.RL.ft.rotation.x=-(q.rtX+q.rkX);
+function jumpHeight(a,sT){
+  if(a.layup){ if(sT<LAY.takeoff||sT>LAY.land) return 0; const u=(sT-LAY.takeoff)/(LAY.land-LAY.takeoff); return 0.42*4*u*(1-u); }
+  if(sT<SHOT.takeoff||sT>SHOT.land) return 0; const u=(sT-SHOT.takeoff)/(SHOT.land-SHOT.takeoff); return 0.30*4*u*(1-u);
+}
+
+// ---------- 体：向き・姿勢・足の接地・脚IK ----------
+function updateBody(P,seg,tau,dt,p,v,r,bs){
+  const st=P.st; const s=P.s;
+  const spd=Math.hypot(v.x,v.z);
+  // --- 向き ---
+  let face=null;
+  if(r.face!=null) face=r.face;
+  else if(r.faceTo) face=Math.atan2(r.faceTo.x-p.x,r.faceTo.z-p.z);
+  const runDir=Math.atan2(v.x,v.z);
+  const def=r.type==='defense';
+  let mode='idle';
+  if(spd>0.35){
+    if(def && spd<3.3 && face!=null && Math.abs(angWrap(runDir-face))>0.6) mode='slide';
+    else if(def && spd<3.3 && face!=null) mode='shuffle';
+    else mode='run';
+  }
+  if(r.act==='shot'||r.act==='shotFollow'||r.act==='screen'||r.act==='pass'||r.act==='catch'||r.act==='dhoGive') { /* 指定方向優先 */ }
+  else if(mode==='run' && !(r.holder&&!r.dribbling)) face=runDir;
+  if(face==null) face = r.look ? Math.atan2(r.look.x-p.x,r.look.z-p.z) : st.yaw;
+  if(!st.init||snap){ st.yaw=face; }
+  else { const d=angWrap(face-st.yaw), maxT=(spd>3?6:9)*dt; st.yaw+=clamp(d*Math.min(1,dt*10),-maxT,maxT); }
+  st.x=p.x; st.z=p.z; st._spd=spd; st._mode=mode;
+  // --- 姿勢の目標 ---
+  const T={drop:0.035,lean:0.10,width:0.105,back:0,stagL:0,stagR:0};
+  if(mode==='run'){ T.drop=0.05; T.lean=0.12+0.035*Math.min(spd,6); T.width=0.075; }
+  if(def){ T.drop=0.19; T.lean=0.42; T.width=mode==='idle'?0.27:0.23; T.back=-0.07; if(mode==='run'){T.drop=0.06;T.width=0.08;T.lean=0.3;} }
+  if(r.holder&&!r.dribbling&&(r.mode==='caught'||r.mode==='dhoGot'||r.mode==='hold')&&spd<0.4){ T.drop=0.11; T.lean=0.32; T.width=0.17; T.stagR=0.06; T.stagL=-0.03; } // トリプルスレット
+  if(r.holder&&r.dribbling){ T.drop=Math.max(T.drop,0.09); T.lean=Math.max(T.lean,0.28); if(spd<0.5){T.width=0.17;} }
+  if(r.act==='screen'){ T.drop=0.12; T.lean=0.12; T.width=0.27; T.back=-0.02; }
+  if(r.act==='catch'||r.act==='dhoGet'){ T.drop=Math.max(T.drop,0.07); }
+  if(r.act==='pass'||r.act==='passFollow'){ T.drop=0.08; T.lean=0.28; T.width=0.14; T.stagR=0.12; T.stagL=-0.06; }
+  let jump=0;
+  if(r.act==='shot'||r.act==='shotFollow'){
+    const a=r.actA, sT=r.sT;
+    if(a.layup){ T.width=0.1; T.lean=0.12; T.drop=sT<LAY.takeoff? 0.08+0.1*ss(sT/LAY.takeoff):0.02; if(sT>LAY.land) T.drop=0.12*(1-ss((sT-LAY.land)/0.3)); }
+    else {
+      T.width=0.155; T.stagR=0.07; T.stagL=-0.02; T.lean=0.12;
+      T.drop = sT<SHOT.dip ? 0.17*ss(sT/SHOT.dip) : sT<SHOT.takeoff ? 0.17*(1-ss((sT-SHOT.dip)/(SHOT.takeoff-SHOT.dip))) : sT<SHOT.land ? 0.0 : 0.15*Math.max(0,1-(sT-SHOT.land)/0.35);
+      T.lean = sT<SHOT.takeoff ? 0.1+0.1*ss(sT/SHOT.dip) : 0.06;
+    }
+    jump=jumpHeight(a,sT);
+  }
+  if(r.act==='contest'){
+    const a=r.shotAct, sT=bs.flight?(bs.flight.tf+a.release-a.t0):(tau-a.t0), near=Math.hypot(pos_(a.from).x-p.x,pos_(a.from).z-p.z)<1.6;
+    T.drop=0.1; T.width=0.2; T.lean=0.15;
+    if(near) jump=0.22*Math.max(0,Math.sin(clamp((sT-0.45)/0.55,0,1)*Math.PI));
+  }
+  const k=snap?1:Math.min(1,dt*9);
+  for(const key in T) st.post[key]+= (T[key]-st.post[key])*k;
+  st.jump=jump;
+  // 加速度で前後に傾く
+  const fwdV = v.x*Math.sin(st.yaw)+v.z*Math.cos(st.yaw);
+  st.accLean = st.accLean==null?0:lerp(st.accLean, clamp((fwdV-(st.prevFwd||0))/Math.max(dt,1e-3)*0.02,-0.15,0.15), Math.min(1,dt*6));
+  st.prevFwd=fwdV;
+  // --- 足の接地（ステップ制御） ---
+  stepFeet(P,seg,tau,dt,p,v,spd,mode,r);
+  st.init=true;
+  // --- 骨盤・体幹 ---
+  const post=st.post, Qb=P.Qb, Pj=P.Pj;
+  const feetB=st.feet.map(f=>toBody(P,f.pos,new V3()));
+  // 骨盤は両足の間に（横方向）、少し後ろ
+  const midX=(feetB[0].x+feetB[1].x)*0.5;
+  let hipsY=0.90-post.drop+jump/s;
+  // 走りの上下動
+  const sw=st.feet.map(f=>f.swing?f.swing.t/f.swing.dur:null);
+  const swingAmt = sw.reduce((a,u)=>u==null?a:Math.max(a,Math.sin(Math.PI*u)),0);
+  hipsY += 0.025*Math.min(1,spd/4)*swingAmt;
+  // 届かない場合は骨盤を下げる
+  const pelvisPos=new V3(midX*0.6, hipsY, post.back+(mode==='run'?0.02:0));
+  [1,-1].forEach((side,i)=>{ if(st.feet[i].air) return; const hj=new V3(side*0.085,-0.05,0).add(pelvisPos); const a=feetB[i]; const dh=Math.hypot(hj.x-a.x,hj.z-a.z), Lm=(LEN.th+LEN.sh)*0.975;
+    if(dh<Lm){ const maxY=a.y+Math.sqrt(Lm*Lm-dh*dh)+0.05; if(pelvisPos.y>maxY) pelvisPos.y=maxY; } });
+  // 骨盤の回旋：前に出ている脚の側へ
+  const fwdDiff=clamp((feetB[0].z-feetB[1].z)*1.2,-0.35,0.35);
+  const pelvisYaw = mode==='run' ? fwdDiff*0.5 : fwdDiff*0.25;
+  const roll = clamp((feetB[1].y-feetB[0].y)*0.6,-0.1,0.1);
+  Pj[0].copy(pelvisPos);
+  Qb[0].copy(eQ(post.lean*0.25,pelvisYaw,roll));
+  const chestYaw = st.chestYaw||0;
+  Qb[B.spine].copy(Qb[0]).multiply(eQ(post.lean*0.35+st.accLean*0.5,-pelvisYaw*0.55+chestYaw*0.35,-roll*0.6));
+  Qb[B.chest].copy(Qb[B.spine]).multiply(eQ(post.lean*0.4+st.accLean*0.5,-pelvisYaw*0.55+chestYaw*0.65,-roll*0.4));
+  fk(P,B.spine); fk(P,B.chest);
+  // --- 脚IK ---
+  [1,-1].forEach((side,i)=>{
+    const L=LEG(side), f=st.feet[i];
+    fk(P,L.th);
+    const target=feetB[i].clone(); if(f.air) target.y+=jump/s*0.9;
+    if(f.air && (r.act==='shot'||r.act==='shotFollow') && r.actA.layup && side<0){ target.set(-0.1,Pj[0].y-0.40,0.30); }
+    const fy=f.yaw-st.yaw, ff=new V3(Math.sin(fy),0,Math.cos(fy));
+    const pole=ff.clone().addScaledVector(new V3(side,0,0),0.18+0.6*Math.max(0,st.post.width-0.12)).normalize();
+    const res=ik2(Pj[L.th],target,LEN.th,LEN.sh,pole);
+    quatFromAxes(L.th,res.M.clone().sub(Pj[L.th]),perp(res.p,res.M.clone().sub(Pj[L.th]).normalize()),Qb[L.th]);
+    fk(P,L.sh);
+    const shinDir=res.E.clone().sub(Pj[L.sh]).normalize();
+    quatFromAxes(L.sh,shinDir,perp(res.p,shinDir),Qb[L.sh]);
+    fk(P,L.ft);
+    // 足：接地中は床と平行、空中はつま先を下げる
+    let pitch=f.pitch||0;
+    if(f.air) pitch=-0.55;
+    const fwd=ff.clone().multiplyScalar(Math.cos(pitch)).add(new V3(0,Math.sin(pitch),0));
+    const up=new V3(0,1,0).multiplyScalar(Math.cos(pitch)).addScaledVector(ff,-Math.sin(pitch));
+    quatFromAxes(L.ft,fwd,up,Qb[L.ft]);
+    // つま先：かかとが上がる時は曲げて床に沿わせる
+    const toeP=Math.max(0,-pitch)*0.8*(f.air?0.3:1);
+    const tf=ff.clone().multiplyScalar(Math.cos(pitch+toeP)).add(new V3(0,Math.sin(pitch+toeP),0));
+    quatFromAxes(L.toe,tf,new V3(0,1,0),Qb[L.toe]);
+    fk(P,L.toe);
+  });
+}
+const pos_=id=>{ const P=people[id]; return P?{x:P.st.x,z:P.st.z}:{x:0,z:0}; };
+
+function fk(P,i){ const p=BDEF[i][1]; if(p<0) return; P.Pj[i].copy(REST_OFF[i]).applyQuaternion(P.Qb[p]).add(P.Pj[p]); }
+
+// 足のステップ制御：接地足は動かさず、ずれたら一歩踏み出す（滑らない）
+function stepFeet(P,seg,tau,dt,p,v,spd,mode,r){
+  const st=P.st, s=P.s, post=st.post;
+  const neutral=(side,root,yaw,lead)=>{ const st2=side>0?post.stagL:post.stagR; const o=yawRot({x:side*post.width,z:st2},yaw); return new V3(root.x+o.x*s+(lead?lead.x:0), ANK_H*s, root.z+o.z*s+(lead?lead.z:0)); };
+  const air = st.jump>0.005;
+  if(!st.init||snap||!st.feet[0]){
+    st.feet=[1,-1].map(side=>({pos:neutral(side,p,st.yaw),yaw:st.yaw,swing:null,air:false,pitch:0}));
+    return;
+  }
+  st.feet.forEach(f=>f.air=air);
+  if(air) { st.feet.forEach(f=>{ if(f.swing){ f.pos.copy(f.swing.to); f.yaw=f.swing.ty; f.swing=null; } }); return; }
+  // スイング中の足を進める
+  st.feet.forEach(f=>{
+    if(!f.swing) return;
+    const sw=f.swing; sw.t+=dt; const u=clamp(sw.t/sw.dur,0,1), e=u*u*(3-2*u);
+    f.pos.set(lerp(sw.from.x,sw.to.x,e), ANK_H*s+sw.h*Math.sin(Math.PI*Math.pow(u,0.85)), lerp(sw.from.z,sw.to.z,e));
+    f.yaw=sw.fy+angWrap(sw.ty-sw.fy)*e; f.pitch=-0.45*Math.sin(Math.PI*u)*Math.min(1,spd/3);
+    if(u>=1){ f.pos.copy(sw.to); f.yaw=sw.ty; f.swing=null; f.pitch=0; }
+  });
+  // 踏み出しの判定
+  const vh=spd>0.05?{x:v.x/spd,z:v.z/spd}:{x:0,z:0};
+  const needs=[1,-1].map((side,i)=>{
+    const f=st.feet[i]; if(f.swing) return -1;
+    const n=neutral(side,p,st.yaw); const rx=f.pos.x-n.x, rz=f.pos.z-n.z;
+    const yawErr=Math.abs(angWrap(st.yaw-f.yaw));
+    if(spd>0.35){ const along=rx*vh.x+rz*vh.z, lat=Math.hypot(rx-vh.x*along,rz-vh.z*along);
+      const back=(mode==='run'?0.10+0.07*spd:0.05+0.03*spd)*s, lim=mode==='run'?0.13:0.09;
+      return (along<-back||along>0.45*s||lat>lim*s||yawErr>0.7) ? Math.max(-along,lat,yawErr*0.2)+0.01 : -1; }
+    const err=Math.hypot(rx,rz); return (err>0.055*s||yawErr>0.42) ? err+yawErr*0.1 : -1;
+  });
+  let pick=needs[0]>=needs[1]?0:1; if(needs[pick]<0) return;
+  const other=st.feet[1-pick];
+  const canFly = mode==='run' && spd>2.4;
+  if(other.swing && !(canFly && other.swing.t/other.swing.dur>0.5)) return;
+  const side=pick===0?1:-1;
+  const dur = spd>0.35 ? (mode==='run'?clamp(0.36-0.03*spd,0.2,0.33):clamp(0.24-0.02*spd,0.15,0.22)) : 0.22;
+  const fp=shooterPos(seg,P.id,tau+dur)||p;
+  const lk=mode==='run'?Math.min(0.32,0.06*spd):Math.min(0.12,0.035*spd);
+  const lead=spd>0.35?{x:vh.x*lk*s, z:vh.z*lk*s}:null;
+  const ty = r.face!=null||r.faceTo ? st.yaw : st.yaw;
+  const to=neutral(side,{x:fp.x,z:fp.z},ty,lead);
+  const f=st.feet[pick];
+  // 両足を揃えすぎない（DFのスライドは足を寄せきらない・交差させない）
+  { const minGap=(r.type==='defense'&&mode!=='run'?0.36:0.12)*s; const ob=toBody(P,other.pos,new V3()), tb=toBody(P,to,new V3());
+    if(side*(tb.x-ob.x)<minGap){ tb.x=ob.x+side*minGap; const w=toWorld(P,new V3(tb.x,0,tb.z),new V3()); to.x=w.x; to.z=w.z; } }
+  const toeOut = side*0.12*(r.type==='defense'?1.4:1);
+  f.swing={from:f.pos.clone(),to,t:0,dur,fy:f.yaw,ty:ty+toeOut*0+ (mode==='slide'?0:0),h:(spd>0.35?0.045+0.03*Math.min(spd,6):0.035)*s};
+  f.swing.ty = st.yaw + side*0.12;
 }
 
 // ---------- ボール ----------
-function ballTexture(){
-  const c=document.createElement('canvas'); c.width=256; c.height=128; const g=c.getContext('2d');
-  g.fillStyle='#d9621c'; g.fillRect(0,0,256,128); g.strokeStyle='#2a1408'; g.lineWidth=4;
-  g.beginPath(); g.moveTo(0,64); g.lineTo(256,64); g.stroke();
-  [64,192].forEach(x=>{ g.beginPath(); g.moveTo(x,0); g.lineTo(x,128); g.stroke(); });
-  g.beginPath(); g.ellipse(128,64,40,64,0,0,Math.PI*2); g.stroke();
-  const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; return t;
-}
-const ball=new THREE.Mesh(new THREE.SphereGeometry(0.12,20,16),new THREE.MeshStandardMaterial({map:ballTexture(),roughness:.7}));
-ball.castShadow=true; scene.add(ball);
-
-// ---------- 状態 ----------
-let people={}, play=null, t=0, playing=false, speed=1, camMode='orbit', povId=null, snap=true, showLabels=true;
-const tmp=new THREE.Vector3(), tmp2=new THREE.Vector3();
-
-function buildScene(){
-  scene.children.filter(o=>o.userData.court).forEach(o=>scene.remove(o));
-  const court=courtTexture(); court.userData.court=true; scene.add(court);
-  BASKETS.forEach(b=>{ const h=hoop(b); h.userData.court=true; scene.add(h); });
-  const gym=new THREE.Group(); gym.userData.court=true; const L=(COURT_H+40)/PX+16, Wd=34;
-  const wall=new THREE.MeshStandardMaterial({color:0x3a4250,roughness:.9}), band=new THREE.MeshStandardMaterial({color:0x1f3a8a,roughness:.8});
-  const floor2=new THREE.Mesh(new THREE.PlaneGeometry(Wd,L),new THREE.MeshStandardMaterial({color:0x6b4a2c,roughness:.8})); floor2.rotation.x=-Math.PI/2; floor2.position.y=-0.01; floor2.receiveShadow=true; gym.add(floor2);
-  [[0,-L/2,0],[0,L/2,Math.PI],[-Wd/2,0,Math.PI/2],[Wd/2,0,-Math.PI/2]].forEach(([x,z,r])=>{
-    const len = Math.abs(r)===Math.PI/2 ? L : Wd;
-    const w=new THREE.Mesh(new THREE.PlaneGeometry(len,9),wall); w.position.set(x,4.5,z); w.rotation.y=r; gym.add(w);
-    const bd=new THREE.Mesh(new THREE.PlaneGeometry(len,1.2),band); bd.position.set(x*0.999,1.4,z*0.999); bd.rotation.y=r; gym.add(bd);
-  });
-  scene.add(gym);
-  Object.values(people).forEach(P=>scene.remove(P.root)); people={};
-  const all = {};
-  SEGS.forEach(s=>s.players.forEach(p=>{ all[String(p.id)]=p; }));
-  Object.values(all).forEach((p,i)=>{ const P=makePerson(p.type,p.num,i); P.id=String(p.id); people[P.id]=P; scene.add(P.root); });
-  sun.target.position.set(0,0,0);
-}
-
-// t における全員の状態を評価
-function evaluate(time, dt){
-  const seg=segAt(time); const local=time-seg.start; const u=Math.min(1,local/seg.dur);
-  const h=0.04/seg.dur;
-  // ボール保持者・アクション
-  let holder=seg.holder0, flight=null; const acts={};
-  seg.passes.forEach(p=>{
-    const k=(u-p.win[0])/(p.win[1]-p.win[0]);
-    if(p.kind==='shot'){
-      if(k<0) return;
-      acts[p.from]={action:'shoot', aT:Math.min(1,k)};
-      if(k>=0.35){ holder=null; flight={kind:'shot', p, k:(k-0.35)/0.65}; }
-    } else {
-      if(k<0) return;
-      if(k<0.22){ acts[p.from]={action:'pass',aT:k/0.22}; holder=p.from; }
-      if(k>=0.12 && k<1){ holder=null; flight={kind:p.kind,p,k:(k-0.12)/0.88}; acts[p.from]={action:'pass',aT:Math.min(1,(k)/0.22)}; }
-      if(k>=0.6 && k<1.15) acts[p.to]={action:'catch'};
-      if(k>=1){ holder=p.to; flight=null; }
-    }
-  });
-  const ballOwner = holder ? people[holder] : null;
-  // 位置・速度
-  const ballGuess = (()=>{ if(holder){ const pp=posAt(seg,holder,u); return pp&&W(pp.x,pp.y);} if(flight&&flight.p.to){ const pp=posAt(seg,flight.p.to,u); return pp&&W(pp.x,pp.y);} return null; })();
-  Object.values(people).forEach(P=>{
-    const m=seg.moves[P.id]; const pp=posAt(seg,P.id,u);
-    if(!pp || m.bench){ P.root.visible=false; return; }
-    P.root.visible=true;
-    const w=W(pp.x,pp.y);
-    const a=posAt(seg,P.id,Math.max(0,u-h)), b=posAt(seg,P.id,Math.min(1,u+h));
-    const wa=W(a.x,a.y), wb=W(b.x,b.y); const dtR=(Math.min(1,u+h)-Math.max(0,u-h))*seg.dur;
-    const vx=(wb.x-wa.x)/(dtR||1), vz=(wb.z-wa.z)/(dtR||1); const spd=Math.hypot(vx,vz);
-    const st=P.st; const moved=Math.hypot(w.x-st.x,w.z-st.z);
-    st.x=w.x; st.z=w.z; st.speed=local>seg.dur?0:spd;
-    if(dt>0) st.phase += moved/(0.55+st.speed*0.14)*Math.PI*0.5;
-    st.def = P.type==='defense'; st.hasBall = holder===P.id; st.time=time;
-    st.dribble = st.hasBall && (st.speed>0.5 || (m.kind==='arrow'&&m.atype==='dribble'&&u<m.win[1]));
-    const ac=acts[P.id]||{}; st.action=ac.action||null; st.aT=ac.aT||0;
-    if(!st.action && m.kind==='arrow' && m.atype==='screen' && pp.lt>0.97) st.action='screen';
-    // 向き
-    let hd=null;
-    const bpos = ballGuess;
-    if(st.action==='shoot'){ const bk=nearestBasket(st.x,st.z); hd=Math.atan2(bk.wx-st.x,bk.wz-st.z); }
-    else if(st.action==='pass'){ const p=seg.passes.find(p=>p.from===P.id); const r=p&&p.to&&people[p.to]; if(r) hd=Math.atan2(r.st.x-st.x,r.st.z-st.z); }
-    else if(st.speed>1.0 && !(st.def && st.speed<3.6)) hd=Math.atan2(vx,vz);
-    else if(st.hasBall){ const bk=nearestBasket(st.x,st.z); hd=Math.atan2(bk.wx-st.x,bk.wz-st.z); }
-    else if(bpos && Math.hypot(bpos.x-st.x,bpos.z-st.z)>0.3) hd=Math.atan2(bpos.x-st.x,bpos.z-st.z);
-    else { const bk=nearestBasket(st.x,st.z); hd=Math.atan2(bk.wx-st.x,bk.wz-st.z) + (st.def?Math.PI:0); }
-    if(snap||dt<=0&&false) st.heading=hd; else { let d=hd-st.heading; d=Math.atan2(Math.sin(d),Math.cos(d)); st.heading+=d*Math.min(1,dt*9); }
-    P.root.position.x=st.x; P.root.position.z=st.z; P.root.rotation.y=st.heading;
-    if(dt>0||snap) applyPose(P,targetPose(st), snap?1:Math.min(1,dt*14));
-    P.label.visible=showLabels;
-  });
-  scene.updateMatrixWorld(true);
-  // ボール位置
-  const handsMid=P=>{ P.L.hand.getWorldPosition(tmp); P.R.hand.getWorldPosition(tmp2); return tmp.clone().add(tmp2).multiplyScalar(0.5); };
+let looseState=null;
+function bodyAnchor(P,x,y,z){ return toWorld(P,new V3(x,y,z),new V3()); }
+function placeBall(seg,tau,dt,bs,roles){
   ball.visible=true;
-  if(flight){
-    const f=flight; let p0,p1,hgt;
-    if(f.kind==='shot'){
-      const S=people[f.p.from]; p0=S?handsMid(S):new THREE.Vector3(); p0.y+=0.12;
-      const bk=f.p.basket; p1=new THREE.Vector3(bk.wx,3.2,bk.wz);
-      const k=f.k;
-      if(k<0.75){ const s=k/0.75; ball.position.lerpVectors(p0,p1,s); ball.position.y+= (1.2+0.08*p0.distanceTo(p1))*4*s*(1-s); }
-      else { const s=(k-0.75)/0.25; ball.position.set(bk.wx,3.2-3.05*s*s,bk.wz); }
-    } else {
-      const S=people[f.p.from], R=people[f.p.to];
-      p0=S?handsMid(S):ball.position.clone(); p1=R?handsMid(R):p0;
-      const s=Math.min(1,f.k); hgt = f.kind==='handoff'?0.05:0.15+0.03*p0.distanceTo(p1);
-      ball.position.lerpVectors(p0,p1,s); ball.position.y+=hgt*4*s*(1-s);
+  const h=bs.holder&&people[bs.holder];
+  if(h && h.group.visible){
+    const r=roles[h.id], Pj=h.Pj, s=h.s, st=h.st;
+    const chestY=Pj[B.chest].y, pelY=Pj[0].y;
+    if(r.dribbling){ dribbleBall(h,r,dt,seg,tau); return; }
+    h.st.drib.phase=0;
+    let b;
+    if(r.act==='shot'){
+      const a=r.actA, sT=r.sT;
+      if(a.layup){
+        const u=clamp((sT-0.1)/(LAY.release-0.1),0,1);
+        b=new V3(lerp(-0.06,-0.1,u), lerp(pelY+0.25,2.12+st.jump/s,ss(u)), lerp(0.25,0.32,u));
+      } else {
+        // ポケット → セットポイント（額の前上） → リリース
+        const pocket=new V3(-0.08,pelY+0.2,0.25), setp=new V3(-0.085,1.66+st.jump/s,0.13), rel=new V3(-0.07,1.98+st.jump/s,0.26);
+        if(sT<SHOT.dip) b=pocket.clone().lerp(new V3(-0.06,pelY+0.28,0.27),ss(sT/SHOT.dip)*0.3);
+        else if(sT<SHOT.release-0.1) b=pocket.clone().lerp(setp,ss((sT-SHOT.dip)/(SHOT.release-0.1-SHOT.dip)));
+        else b=setp.clone().lerp(rel,ss((sT-(SHOT.release-0.1))/0.1));
+      }
+    } else if(r.act==='pass'){
+      const k=clamp(r.k,0,1);
+      b=new V3(0,chestY-0.02,0.27).lerp(new V3(0,chestY+0.0,0.5),ss((k-0.45)/0.55));
+    } else if(r.act==='dhoGive'){
+      // 受け手の来る側へ腰の高さで差し出す
+      const rec=people[r.actA.to]; const rb=rec?toBody(h,new V3(rec.st.x,0,rec.st.z),new V3()):new V3(1,0,0);
+      const sd=rb.x>=0?1:-1;
+      b=new V3(sd*0.18*ss(r.k*1.5),pelY+0.16,0.3);
+    } else if(r.mode==='caught'||r.mode==='dhoGot'){
+      const g=clamp((r.since||0)/0.35,0,1);
+      b=new V3(0,chestY-0.02,0.3).lerp(new V3(-0.13,pelY+0.12,0.24),ss(g));
+    } else b=new V3(-0.13,pelY+0.12,0.24);
+    ball.position.copy(toWorld(h,b,tv1));
+    ball.userData.spin=0;
+    looseState=null;
+    return;
+  }
+  if(bs.flight){
+    const f=bs.flight, a=f.a;
+    if(f.kind==='pass'){
+      if(!a.from0||snap){ const S=people[a.from]; a.from0 = S? toWorld(S,new V3(0,S.Pj[B.chest].y,0.5),new V3()) : ball.position.clone(); }
+      const R=people[a.to]; let C;
+      if(R){ const rp=posAt(seg,a.to,a.arrive)||{x:R.st.x,z:R.st.z}; const S=people[a.from]; const dx=(S?S.st.x:0)-rp.x, dz=(S?S.st.z:0)-rp.z, dl=Math.hypot(dx,dz)||1;
+        C=new V3(rp.x+dx/dl*0.42*R.s, 1.12*R.s, rp.z+dz/dl*0.42*R.s); }
+      else C=a.from0.clone();
+      const u=clamp(f.k,0,1), D=a.from0.distanceTo(C), hgt=0.05+0.022*D;
+      ball.position.lerpVectors(a.from0,C,u); ball.position.y+=hgt*4*u*(1-u);
+      ball.rotation.x-=dt*8;
+      return;
     }
-  } else if(ballOwner && ballOwner.root.visible){
-    const P=ballOwner;
-    if(P.st.dribble){
-      P.R.hand.getWorldPosition(tmp); const fw=new THREE.Vector3(Math.sin(P.st.heading),0,Math.cos(P.st.heading));
-      const bnc=Math.abs(Math.cos(P.st.time*Math.PI*2.1));
-      ball.position.set(tmp.x+fw.x*0.12, 0.12+(tmp.y-0.16)*bnc, tmp.z+fw.z*0.12);
-    } else ball.position.copy(handsMid(P)).add(new THREE.Vector3(Math.sin(P.st.heading)*0.08,0,Math.cos(P.st.heading)*0.08));
-  } else if(seg.restBall || (u>=1 && seg.endRest)){
-    const r=(u>=1&&seg.endRest)?seg.endRest:seg.restBall; ball.position.set(r.x,0.12,r.z);
-  } else ball.visible=false;
-  snap=false;
-  return {seg,u};
+    // シュート：物理的な放物線でリングの中心へ
+    if(!a.traj||snap){
+      const S=people[a.from], bk=a.basket;
+      const rp=shooterPos(seg,a.from,a.release)||{x:S.st.x,z:S.st.z};
+      const yaw=Math.atan2(bk.x-rp.x,bk.z-rp.z);
+      const jh=jumpHeight(a,a.release-a.t0);
+      const loc=a.layup?new V3(-0.1,2.12,0.32):new V3(-0.07,1.98,0.26);
+      const c=Math.cos(yaw),sn=Math.sin(yaw);
+      const R0=new V3(rp.x+(loc.x*c+loc.z*sn)*S.s, loc.y*S.s+jh, rp.z+(-loc.x*sn+loc.z*c)*S.s);
+      const Cc=new V3(bk.x,3.05+0.01,bk.z);
+      const D=Math.hypot(Cc.x-R0.x,Cc.z-R0.z), dh=Cc.y-R0.y;
+      let th=(a.layup?62:52)*Math.PI/180, v2=0;
+      for(let i=0;i<20;i++){ const den=2*Math.cos(th)**2*(D*Math.tan(th)-dh); if(den>0){ v2=G*D*D/den; break; } th+=0.03; }
+      const v0=Math.sqrt(v2), T=D/(v0*Math.cos(th));
+      a.traj={R0,Cc,v0,th,T,dir:{x:(Cc.x-R0.x)/D,z:(Cc.z-R0.z)/D},bk};
+    }
+    const tr=a.traj, tf=f.tf;
+    if(tf<=tr.T){
+      const hx=tr.v0*Math.cos(tr.th)*tf; ball.position.set(tr.R0.x+tr.dir.x*hx, tr.R0.y+tr.v0*Math.sin(tr.th)*tf-0.5*G*tf*tf, tr.R0.z+tr.dir.z*hx);
+      ball.rotation.x+=dt*14*(tr.dir.z>=0?-1:1);
+    } else {
+      // ネットを通過 → 落下 → バウンド
+      const t2=tf-tr.T; const yNet=tr.Cc.y;
+      if(t2<0.3){ ball.position.set(tr.Cc.x,yNet-0.45*ss(t2/0.3),tr.Cc.z); }
+      else {
+        let tt=t2-0.3, y0=yNet-0.45, vy=-1.4, y=y0, x=tr.Cc.x, z=tr.Cc.z, e=0.62, hx=tr.dir.x*0.5, hz=-tr.bk.dir*-0.6;
+        let tLeft=tt, yy=y0, vv=vy; for(let k=0;k<6;k++){ const disc=vv*vv+2*G*(yy-RB); const tHit=(vv+Math.sqrt(disc))/G; if(tLeft<tHit){ yy=yy+vv*tLeft-0.5*G*tLeft*tLeft; break; } tLeft-=tHit; yy=RB; vv=Math.abs(vv-G*tHit)*e; if(k===5) yy=RB; }
+        ball.position.set(x+hx*Math.min(tt,2.5), Math.max(RB,yy), z+tr.bk.dir*0.55*Math.min(tt,2.5));
+      }
+    }
+    return;
+  }
+  if(bs.loose){ ball.position.set(bs.loose.x,RB,bs.loose.z); return; }
+  ball.visible=false;
 }
 
-// ---------- カメラ ----------
-const orbit={az:0, pol:0.95, r:19, tx:0, ty:0.8, tz:0}, pov={yaw:0}, tv={z:0,x:0};
+// ドリブル：手のひらとボールの接触、左右の手、クロスオーバー
+function dribbleBall(P,r,dt,seg,tau){
+  const st=P.st, d=st.drib, s=P.s;
+  const v=(()=>{ const a=posAt(seg,P.id,tau-0.05), b=posAt(seg,P.id,tau+0.05); return {x:(b.x-a.x)/0.1,z:(b.z-a.z)/0.1}; })();
+  const spd=Math.hypot(v.x,v.z);
+  // DFがいる側と反対の手（なければ進行方向側、既定は右手）
+  let want=d.hand;
+  const myDef=Object.values(people).find(D=>D.type==='defense'&&D.group.visible&&Math.hypot(D.st.x-st.x,D.st.z-st.z)<2.2);
+  if(myDef){ const lb=toBody(P,new V3(myDef.st.x,0,myDef.st.z),new V3()); if(Math.abs(lb.x)>0.15/s) want = lb.x>0?-1:1; }
+  else if(spd>0.6){ const lv=dirB(P,new V3(v.x,0,v.z)); if(Math.abs(lv.x)>0.5*spd) want = lv.x>0?1:-1; }
+  if(snap){ d.hand=want; d.phase=(tau/0.45)%1; d.cross=false; }
+  const T = spd>1.5 ? 0.38 : 0.5;
+  d.phase+=dt/T;
+  if(d.phase>=1){ d.phase-=Math.floor(d.phase); if(d.cross){ d.hand=d.next; d.cross=false; } else if(want!==d.hand && seg && dt>0){ d.cross=true; d.next=want; } }
+  const p=d.phase;
+  const pelY=P.Pj[0].y;
+  const handTop=side=>new V3(side*0.30, pelY+0.13, 0.24+0.03*Math.min(spd,5));
+  const fromSide=d.hand, toSide=d.cross?d.next:d.hand;
+  const vw=new V3(v.x,0,v.z);
+  const topNow=toWorld(P,handTop(fromSide),new V3());
+  const P0=topNow.clone().addScaledVector(vw,-p*T);
+  const P1=toWorld(P,handTop(toSide),new V3()).addScaledVector(vw,(1-p)*T);
+  const lead=spd>0.3?vw.clone().multiplyScalar(Math.min(0.32,0.07*spd)/spd):new V3();
+  let Pf=d.cross? toWorld(P,new V3(0,0,0.34),new V3()).addScaledVector(vw,(0.5-p)*T)
+                : topNow.clone().addScaledVector(vw,(0.5-p)*T).add(lead).add(dirW(P,new V3(fromSide*0.07,0,0.06)));
+  const yTop=topNow.y-(RB+0.015)*s;
+  if(p<0.5){ const u=p/0.5; ball.position.set(lerp(P0.x,Pf.x,u), yTop-(yTop-RB)*u*u, lerp(P0.z,Pf.z,u)); }
+  else { const u=(p-0.5)/0.5; ball.position.set(lerp(Pf.x,P1.x,u), RB+(yTop-RB)*(1-(1-u)*(1-u)), lerp(Pf.z,P1.z,u)); }
+  ball.rotation.x+=dt*6;
+  d.yTop=yTop;
+}
+
+// ---------- 腕・手・頭 ----------
+function updateArms(P,r,bs,dt){
+  const st=P.st, s=P.s, Qb=P.Qb, Pj=P.Pj;
+  const bB=toBody(P,ball.position,new V3()); const rb=RB/s;
+  const chestY=Pj[B.chest].y, pelY=Pj[0].y;
+  // 各腕のターゲット：{wrist|palm, n(手のひらの向き), f(指の向き), pole}
+  const tgt={};
+  const free=side=>{
+    // 走り：反対の脚と逆に振る／止まっている時は自然に下ろす
+    const fi=side>0?1:0; const fB=toBody(P,st.feet[fi].pos,new V3()); const swing=clamp(fB.z*2.2,-1,1);
+    const run=Math.min(1,Math.hypot(...[0,0])+ (st.feet.some(f=>f.swing)?1:0));
+    const spdK=clamp((st._spd||0)/5,0,1);
+    const w=new V3(side*(0.2-0.04*spdK), lerp(0.80,0.98,spdK)+0.1*spdK*swing*0.5+(1-spdK)*(-st.post.drop*0.4), lerp(0.03,0.05,spdK)+swing*lerp(0.06,0.3,spdK));
+    return {wrist:w, pole:new V3(side*0.35,-0.3,-0.9), n:new V3(-side,0,0.2), f:new V3(0,-1,0.25+0.6*spdK)};
+  };
+  const onBall=(side,dirFromBall,fingers)=>{ // 手のひらをボール表面に
+    const n=dirFromBall.clone().normalize().negate();
+    const palm=bB.clone().addScaledVector(n,-(rb+0.012));
+    const f=perp(fingers,n);
+    return {palm,n,f,pole:new V3(side*0.6,-0.6,-0.5)};
+  };
+  [1,-1].forEach(side=>tgt[side]=free(side));
+  if(r.type==='defense'){
+    const lead = bB.x>=0?1:-1;
+    if(r.act==='contest'){ tgt[lead]={wrist:new V3(lead*0.12,2.05,0.28),pole:new V3(lead*0.5,-0.3,0.6),n:new V3(0,0,1),f:new V3(0,1,0)};
+      tgt[-lead]={wrist:new V3(-lead*0.28,1.05,0.2),pole:new V3(-lead,-0.4,-0.3),n:new V3(0,0,1),f:new V3(-lead*0.3,-0.4,1)}; }
+    else if(r.onBall){ // 片手はボールの高さ、片手は上（パス・シュートを防ぐ）
+      tgt[lead]={wrist:new V3(lead*0.3,pelY-0.02,0.38),pole:new V3(lead*0.7,-0.6,-0.3),n:new V3(0,1,0.4),f:new V3(lead*0.2,0,1)};
+      tgt[-lead]={wrist:new V3(-lead*0.27,chestY+0.3,0.3),pole:new V3(-lead*0.8,-0.5,0),n:new V3(0,0,1),f:new V3(0,1,0.3)}; }
+    else if(st._mode!=='run'){ // ディナイ／ヘルプ：両腕を広げる
+      const bl=bB.x>=0?1:-1;
+      tgt[bl]={wrist:new V3(bl*0.5,chestY-0.05,0.25),pole:new V3(bl*0.4,-0.7,-0.5),n:new V3(0,0,1),f:new V3(bl,0.2,0.4)};
+      tgt[-bl]={wrist:new V3(-bl*0.42,pelY+0.05,0.2),pole:new V3(-bl*0.5,-0.7,-0.4),n:new V3(0,0,1),f:new V3(-bl,0,0.3)}; }
+  }
+  if(r.act==='screen'){ // 腕は胸の前で組む（体に密着）
+    tgt[1]={wrist:new V3(-0.06,chestY+0.02,0.17),pole:new V3(0.9,-0.4,0),n:new V3(0,0,-1),f:new V3(-1,0.2,0)};
+    tgt[-1]={wrist:new V3(0.07,chestY-0.05,0.19),pole:new V3(-0.9,-0.4,0),n:new V3(0,0,-1),f:new V3(1,0.1,0)}; }
+  if(r.holder && ball.visible){
+    if(r.dribbling){
+      const d=st.drib, hs=d.hand;
+      const top=new V3(hs*0.30,pelY+0.13,0.24); const contact=clamp(1-((d.yTop||1)-ball.position.y)/(0.16*s),0,1);
+      const palmTop=bB.clone().add(new V3(0,rb+0.012,0));
+      const wait=top.clone().add(new V3(0,-0.06*Math.sin(Math.PI*d.phase),0));
+      const palm=wait.lerp(palmTop,contact);
+      tgt[hs]={palm,n:new V3(0,-1,0),f:new V3(hs*0.15,-0.1,1).normalize(),pole:new V3(hs*0.8,-0.2,-0.6)};
+      if(d.cross){ const o=d.next; const palm2=bB.clone().add(new V3(o*(rb+0.012),0.03,0)); if(d.phase>0.55) tgt[o]={palm:palm2,n:new V3(-o,-0.3,0).normalize(),f:new V3(0,-0.2,1),pole:new V3(o*0.8,-0.4,-0.4)}; }
+      // 反対の手：DFが近ければ腕でガード
+      const o=-hs; if(!d.cross && Object.values(people).some(D=>D.type==='defense'&&D.group.visible&&Math.hypot(D.st.x-st.x,D.st.z-st.z)<1.8))
+        tgt[o]={wrist:new V3(o*0.16,chestY-0.2,0.3),pole:new V3(o*1,-0.4,-0.2),n:new V3(0,0,1),f:new V3(-o*0.6,0.3,0.5)};
+    } else if(r.act==='shot'||r.act==='shotFollow'){
+      const a=r.actA, sT=r.sT, rel=a.layup?LAY.release:SHOT.release;
+      if(sT<rel){
+        // シューティングハンド（右）はボールの後ろ下、ガイドハンド（左）は横
+        tgt[-1]=onBall(-1,new V3(0.0,-0.55,-0.83),new V3(0,1,0.2)); tgt[-1].pole=new V3(-0.25,-0.6,0.75);
+        if(!a.layup||sT<rel-0.2){ tgt[1]=onBall(1,new V3(1,0.1,-0.05),new V3(0,1,0.3)); tgt[1].pole=new V3(0.7,-0.5,0.2); }
+      } else {
+        // フォロースルー：腕を伸ばし手首を返す（グースネック）
+        const k=clamp((sT-rel)/0.12,0,1), hold=sT<(a.layup?LAY.land:SHOT.land)+0.15;
+        if(hold){ tgt[-1]={wrist:new V3(-0.06,(a.layup?2.05:1.95)+st.jump/s,0.36),pole:new V3(-0.2,-0.5,0.8),n:new V3(0,-1,0.6).normalize(),f:new V3(0,-0.5+0.5*(1-k),1).normalize()};
+          tgt[1]={wrist:new V3(0.12,1.82+st.jump/s,0.24),pole:new V3(0.8,-0.5,0.2),n:new V3(-1,0,0.2),f:new V3(0,1,0.2)}; }
+      }
+    } else if(r.act==='dhoGive'){
+      tgt[1]=onBall(1,new V3(0,1,0),new V3(0,0,1)); tgt[-1]=onBall(-1,new V3(0,-1,0.2),new V3(0,0,1));
+      tgt[1].pole=new V3(0.7,0.2,-0.6); tgt[-1].pole=new V3(-0.7,-0.6,-0.3);
+    } else {
+      // 両手で保持（右手は上後ろ、左手は横）／パスは親指を下に返して押し出す
+      const passK=r.act==='pass'?ss((r.k-0.45)/0.55):0;
+      tgt[-1]=onBall(-1,new V3(-0.85,0.15,-0.5+0.2*passK),new V3(0,1,0.5)); tgt[-1].pole=new V3(-0.8,-0.6,-0.2);
+      tgt[1]=onBall(1,new V3(0.85,0.15,-0.5+0.2*passK),new V3(0,1,0.5)); tgt[1].pole=new V3(0.8,-0.6,-0.2);
+    }
+  }
+  if(r.act==='shotFollow'){
+    const a=r.actA, sT=r.sT, rel=a.layup?LAY.release:SHOT.release, k=clamp((sT-rel)/0.12,0,1);
+    const hold=sT<(a.layup?LAY.land:SHOT.land)+0.35, relax=hold?0:ss((sT-(a.layup?LAY.land:SHOT.land)-0.35)/0.4);
+    if(relax<1){
+      const hy=(a.layup?2.0:1.92)+st.jump/s;
+      tgt[-1]={wrist:new V3(-0.07,lerp(hy,1.0,relax),lerp(0.34,0.1,relax)),pole:new V3(-0.25,-0.5,0.8),n:new V3(0,-1,0.55).normalize(),f:new V3(0,-0.35-0.45*k,1).normalize()};
+      tgt[1]={wrist:new V3(0.13,lerp(1.78+st.jump/s,0.95,relax),lerp(0.22,0.05,relax)),pole:new V3(0.8,-0.5,0.2),n:new V3(-1,0,0.2),f:new V3(0,1,0.2)};
+    }
+  }
+  if(r.act==='passFollow'){ const k=r.k; [1,-1].forEach(side=>{ tgt[side]={wrist:new V3(side*0.1,(Pj[B.chest].y)-0.02,0.52-0.2*ss((k-0.5)*2)),pole:new V3(side*0.8,-0.5,-0.2),n:new V3(side*0.3,-1,0.4).normalize(),f:new V3(side*0.3,0,1)}; }); }
+  if(r.act==='catch'||r.act==='dhoGet'){
+    const dist=bB.distanceTo(new V3(0,chestY,0.35));
+    // ターゲットハンド：ボールの方へ手のひらを向け、近づいたらボールを包む
+    const toBall=bB.clone().sub(new V3(0,chestY,0.3)).normalize();
+    [1,-1].forEach(side=>{
+      if(dist<0.9*s){ tgt[side]=onBall(side,new V3(side*0.85,0.1,-0.5),new V3(0,1,0.5)); }
+      else tgt[side]={wrist:new V3(side*0.14,chestY+0.02,0.36),pole:new V3(side*0.8,-0.6,-0.2),n:toBall.clone().negate().negate(),f:new V3(side*0.2,1,0.3)};
+    });
+  }
+  // --- 鎖骨（腕を上げるとすくめる）・腕IK・手 ---
+  [1,-1].forEach(side=>{
+    const A=ARM(side), g=tgt[side];
+    let wrist;
+    if(g.palm){ const f=perp(g.f,g.n.clone().normalize()); wrist=g.palm.clone().addScaledVector(f,-0.075).addScaledVector(g.n,-0.012); g.fN=f; }
+    else wrist=g.wrist.clone();
+    const elev=clamp((wrist.y-1.1)/0.8,0,1);
+    Qb[A.clav].copy(Qb[B.chest]).multiply(eQ(0,0,side*elev*0.25));
+    fk(P,A.clav); fk(P,A.ua);
+    const res=ik2(Pj[A.ua],wrist,LEN.ua,LEN.fa,g.pole.clone().normalize());
+    const ua=res.M.clone().sub(Pj[A.ua]).normalize();
+    quatFromAxes(A.ua,ua,perp(res.p,ua),Qb[A.ua]);
+    fk(P,A.fa);
+    const fa=res.E.clone().sub(Pj[A.fa]).normalize();
+    quatFromAxes(A.fa,fa,perp(res.p,fa),Qb[A.fa]);
+    fk(P,A.hand);
+    // 手：指の向き f、手のひら n（手首の可動域内に収める）
+    let f=(g.fN||g.f).clone().normalize(); const n0=g.n.clone().normalize();
+    if(f.dot(fa)<-0.2) f=f.addScaledVector(fa,0.8).normalize();
+    quatFromAxes(A.hand,f,perp(n0,f),Qb[A.hand]);
+  });
+  // --- 首・頭：見る方向（ボール・リング・パス相手） ---
+  const lk=r.look; let yaw=0,pitch=0;
+  if(lk){ const ly=lk.y!=null?lk.y:1.2; const lb=toBody(P,new V3(lk.x,ly,lk.z),new V3()); const hp=Pj[B.neck];
+    const d=lb.sub(hp); yaw=clamp(Math.atan2(d.x,d.z),-1.2,1.2); pitch=clamp(-Math.atan2(d.y-0.1,Math.hypot(d.x,d.z)),-0.6,0.5); }
+  st.chestYaw = lerp(st.chestYaw||0, clamp(yaw*0.35,-0.5,0.5), snap?1:Math.min(1,dt*6));
+  const neckBase=Qb[B.chest]; const chestLean=st.post.lean*0.75;
+  Qb[B.neck].copy(neckBase).multiply(eQ(-chestLean*0.5+pitch*0.4,yaw*0.4,0)); fk(P,B.neck);
+  Qb[B.head].copy(Qb[B.neck]).multiply(eQ(-chestLean*0.3+pitch*0.6,yaw*0.5,0)); fk(P,B.head);
+}
+
+const _qi=new Qt();
+function applyBones(P){
+  const st=P.st;
+  P.group.position.set(st.x,0,st.z); P.group.rotation.y=st.yaw; P.group.scale.setScalar(P.s);
+  P.bones[0].position.copy(P.Pj[0]); P.bones[0].quaternion.copy(P.Qb[0]);
+  for(let i=1;i<BDEF.length;i++){ const p=BDEF[i][1]; _qi.copy(P.Qb[p]).invert(); P.bones[i].quaternion.copy(_qi.multiply(P.Qb[i])); }
+  P.label.visible=showLabels && !(camMode==='pov'&&P.id===povId);
+  if(P.group.userData.hide) P.group.visible=false;
+}
+
+// =====================================================================
+//  カメラ
+// =====================================================================
+const orbit={az:0,pol:0.95,r:19,tx:0,ty:0.8,tz:0}, pov={yaw:0}, tvc={z:0,x:0};
 function resetOrbit(){
-  const portrait = innerHeight>innerWidth;
-  if(MODE==='half'){ const b=BASKETS[0]; orbit.tx=0; orbit.tz=b.wz*0.45; orbit.ty=0.5; orbit.r=portrait?21:17; orbit.pol=portrait?0.7:0.95; orbit.az=0; }
-  else { orbit.tx=0; orbit.tz=0; orbit.ty=0.5; orbit.r=portrait?34:28; orbit.pol=portrait?0.6:0.85; orbit.az=portrait?0:Math.PI/2; }
+  const portrait=innerHeight>innerWidth;
+  if(MODE==='half'){ orbit.tx=0; orbit.tz=-7.8; orbit.ty=0.6; orbit.r=portrait?17.5:15; orbit.pol=portrait?0.78:0.98; orbit.az=0; }
+  else { orbit.tx=0; orbit.tz=0; orbit.ty=0.6; orbit.r=portrait?36:27; orbit.pol=portrait?0.62:0.88; orbit.az=portrait?0:Math.PI/2; }
 }
 function updateCamera(dt){
+  const asp=camera.aspect;
   if(camMode==='orbit'){
-    camera.fov=camera.aspect<1?58:48;
+    camera.fov=asp<1?58:46;
     const o=orbit, sp=Math.sin(o.pol);
     camera.position.set(o.tx+o.r*sp*Math.sin(o.az), o.ty+o.r*Math.cos(o.pol), o.tz+o.r*sp*Math.cos(o.az));
     camera.lookAt(o.tx,o.ty,o.tz);
   } else if(camMode==='tv'){
-    camera.fov=camera.aspect<1?62:42;
-    const bx=ball.visible?ball.position.x:0, bz=ball.visible?ball.position.z:0;
-    const k=snap?1:Math.min(1,dt*2.5); tv.z+=(bz-tv.z)*k; tv.x+=(bx-tv.x)*k;
-    camera.position.set(-16, 9, tv.z*0.8); camera.lookAt(tv.x*0.4, 0.6, tv.z);
+    camera.fov=asp<1?60:38;
+    const bx=ball.visible?ball.position.x:0, bz=ball.visible?ball.position.z:(MODE==='half'?-7:0);
+    const k=snap?1:Math.min(1,dt*2.2); tvc.z+=(bz-tvc.z)*k; tvc.x+=(bx-tvc.x)*k;
+    if(asp<1){ camera.position.set(-13,12,tvc.z*0.8+2); camera.lookAt(tvc.x*0.3,0,tvc.z-1); } else { camera.position.set(-17,8.5,tvc.z*0.85); camera.lookAt(tvc.x*0.35,0.9,tvc.z); }
   } else {
-    camera.fov=camera.aspect<1?100:72;
-    const P=people[povId] || Object.values(people)[0];
-    if(P){ P.head.getWorldPosition(tmp); const hd=P.st.heading+pov.yaw;
-      camera.position.set(tmp.x+Math.sin(hd)*0.12, tmp.y+0.03, tmp.z+Math.cos(hd)*0.12);
-      camera.lookAt(tmp.x+Math.sin(hd)*5, tmp.y-0.45, tmp.z+Math.cos(hd)*5);
-      Object.values(people).forEach(Q=>{ Q.root.children.forEach(c=>{ c.visible = c===Q.label ? (showLabels && Q!==P) : Q!==P; }); });
+    camera.fov=asp<1?96:72;
+    const P=people[povId]||Object.values(people)[0];
+    if(P){ const hp=toWorld(P,P.Pj[B.head].clone().add(new V3(0,0.06,0.09)),new V3());
+      const hd=P.st.yaw+pov.yaw;
+      camera.position.copy(hp); camera.lookAt(hp.x+Math.sin(hd)*5, hp.y-0.5, hp.z+Math.cos(hd)*5);
+      Object.values(people).forEach(Q=>{ Q.mesh.visible = Q!==P; });
     }
   }
-  if(camMode!=='pov') Object.values(people).forEach(Q=>Q.root.children.forEach(c=>{ c.visible = c===Q.label ? showLabels : true; }));
+  if(camMode!=='pov') Object.values(people).forEach(Q=>Q.mesh.visible=true);
   camera.updateProjectionMatrix();
 }
-
-// 操作
-const pts=new Map(); let pinch0=0, r0=0;
-renderer.domElement.addEventListener('pointerdown',e=>{ renderer.domElement.setPointerCapture(e.pointerId); pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(pts.size===2){ const [a,b]=[...pts.values()]; pinch0=Math.hypot(a.x-b.x,a.y-b.y); r0=orbit.r; } });
+const ptrs=new Map(); let pinch0=0,r0=0;
+renderer.domElement.addEventListener('pointerdown',e=>{ renderer.domElement.setPointerCapture(e.pointerId); ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch0=Math.hypot(a.x-b.x,a.y-b.y); r0=orbit.r; } });
 renderer.domElement.addEventListener('pointermove',e=>{
-  const p=pts.get(e.pointerId); if(!p) return;
+  const p=ptrs.get(e.pointerId); if(!p) return;
   const dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY;
-  if(pts.size===2){ const [a,b]=[...pts.values()]; const d=Math.hypot(a.x-b.x,a.y-b.y); if(pinch0) orbit.r=Math.max(5,Math.min(60,r0*pinch0/d)); return; }
-  if(camMode==='orbit'){ orbit.az-=dx*0.006; orbit.pol=Math.max(0.12,Math.min(1.45,orbit.pol-dy*0.005)); }
-  else if(camMode==='pov'){ pov.yaw-=dx*0.006; }
+  if(ptrs.size===2){ const [a,b]=[...ptrs.values()]; const d=Math.hypot(a.x-b.x,a.y-b.y); if(pinch0) orbit.r=clamp(r0*pinch0/d,3,60); return; }
+  if(camMode==='orbit'){ orbit.az-=dx*0.006; orbit.pol=clamp(orbit.pol-dy*0.005,0.1,1.5); }
+  else if(camMode==='pov') pov.yaw-=dx*0.006;
 });
-const up=e=>{ pts.delete(e.pointerId); pinch0=0; };
-renderer.domElement.addEventListener('pointerup',up); renderer.domElement.addEventListener('pointercancel',up);
-renderer.domElement.addEventListener('wheel',e=>{ e.preventDefault(); orbit.r=Math.max(5,Math.min(60,orbit.r*(1+e.deltaY*0.001))); },{passive:false});
+const pup=e=>{ ptrs.delete(e.pointerId); pinch0=0; };
+renderer.domElement.addEventListener('pointerup',pup); renderer.domElement.addEventListener('pointercancel',pup);
+renderer.domElement.addEventListener('wheel',e=>{ e.preventDefault(); orbit.r=clamp(orbit.r*(1+e.deltaY*0.001),3,60); },{passive:false});
 
-// ---------- UI ----------
+// =====================================================================
+//  UI
+// =====================================================================
 const seek=$('#seek'), playBtn=$('#play');
-function setPlaying(v){ playing=v; playBtn.textContent = v?'⏸':(t>=TOTAL-0.01?'⟲':'▶'); }
-playBtn.onclick=()=>{ if(!playing && t>=TOTAL-0.01){ t=0; snap=true; } setPlaying(!playing); };
+function setPlaying(v){ playing=v; playBtn.textContent=v?'⏸':(t>=TOTAL-0.01?'⟲':'▶'); }
+playBtn.onclick=()=>{ if(!playing&&t>=TOTAL-0.01){ t=0; snap=true; } setPlaying(!playing); };
 seek.oninput=()=>{ t=seek.value/1000*TOTAL; snap=true; setPlaying(false); };
-const jump=d=>{ const s=segAt(t); let i=s.i+d; if(d<0 && t-s.start>0.4) i=s.i; i=Math.max(0,Math.min(SEGS.length-1,i)); t=SEGS[i].start; snap=true; setPlaying(false); };
-$('#prev').onclick=()=>jump(-1); $('#next').onclick=()=>jump(1);
+const jumpTo=d=>{ const s=segAt(t); let i=s.i+d; if(d<0&&t-s.start>0.4) i=s.i; i=clamp(i,0,SEGS.length-1); t=SEGS[i].start; snap=true; setPlaying(false); };
+$('#prev').onclick=()=>jumpTo(-1); $('#next').onclick=()=>jumpTo(1);
 const SPEEDS=[0.5,1,2]; $('#spd').onclick=()=>{ speed=SPEEDS[(SPEEDS.indexOf(speed)+1)%SPEEDS.length]; $('#spd').textContent=speed+'x'; };
 $('#lbl').onclick=()=>{ showLabels=!showLabels; $('#lbl').classList.toggle('on',showLabels); };
 document.querySelectorAll('#cams button').forEach(b=>b.onclick=()=>{
   camMode=b.dataset.cam; document.querySelectorAll('#cams button').forEach(x=>x.classList.toggle('on',x===b));
-  $('#pov').classList.toggle('show',camMode==='pov'); $('#hint').classList.toggle('show',camMode==='pov'); pov.yaw=0; snap=true;
+  $('#pov').classList.toggle('show',camMode==='pov'); $('#hint').classList.toggle('show',camMode==='pov'); pov.yaw=0;
   if(camMode==='orbit') resetOrbit();
 });
 function buildPovChips(){
   const box=$('#pov'); box.innerHTML='';
-  Object.values(people).filter(P=>!SEGS[0].moves[P.id]?.bench).sort((a,b)=>(a.type>b.type?-1:a.type<b.type?1:0)||((SEGS[0].moves[a.id]?.num||0)-(SEGS[0].moves[b.id]?.num||0))).forEach(P=>{
-    const num=SEGS[0].moves[P.id]?.num ?? '';
-    const b=document.createElement('button'); b.className=P.type==='defense'?'d':'o'; b.textContent=(P.type==='defense'?'X':'')+num;
+  Object.values(people).filter(P=>!SEGS[0].moves[P.id]?.bench).sort((a,b)=>(a.type>b.type?-1:a.type<b.type?1:0)||((Number(a.num)||0)-(Number(b.num)||0))).forEach(P=>{
+    const b=document.createElement('button'); b.className=P.type==='defense'?'d':'o'; b.textContent=(P.type==='defense'?'X':'')+P.num;
     b.onclick=()=>{ povId=P.id; pov.yaw=0; box.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b)); };
-    if(P.id===povId) b.classList.add('on');
-    box.appendChild(b);
+    if(P.id===povId) b.classList.add('on'); box.appendChild(b);
   });
 }
 const toast=(html,ms=3500)=>{ const el=$('#toast'); el.innerHTML=html; el.style.display='block'; clearTimeout(toast.t); if(ms) toast.t=setTimeout(()=>el.style.display='none',ms); };
-
-
-// 録画
 let rec=null, chunks=[];
 $('#rec').onclick=()=>{
   if(rec){ rec.stop(); return; }
   const cv=renderer.domElement;
-  if(!window.MediaRecorder || !cv.captureStream){ toast('この端末のブラウザは録画に対応していません'); return; }
+  if(!window.MediaRecorder||!cv.captureStream){ toast('この端末のブラウザは録画に対応していません'); return; }
   const types=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'];
   const mime=types.find(m=>MediaRecorder.isTypeSupported(m))||'';
-  try{ rec=new MediaRecorder(cv.captureStream(30), mime?{mimeType:mime, videoBitsPerSecond:6e6}:undefined); }catch(e){ toast('録画を開始できませんでした'); rec=null; return; }
+  try{ rec=new MediaRecorder(cv.captureStream(30), mime?{mimeType:mime,videoBitsPerSecond:8e6}:undefined); }catch(e){ toast('録画を開始できませんでした'); rec=null; return; }
   chunks=[]; rec.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); };
   rec.onstop=()=>{
-    const type=rec.mimeType||mime||'video/webm'; const ext=type.includes('mp4')?'mp4':'webm';
-    const blob=new Blob(chunks,{type}); const url=URL.createObjectURL(blob); const name=(play.name||'play')+'_3D.'+ext;
-    toast(`録画できました <a href="${url}" download="${name.replace(/[^\w぀-ヿ一-龯.-]/g,'_')}">保存する</a>`,0);
+    const type=rec.mimeType||mime||'video/webm', ext=type.includes('mp4')?'mp4':'webm';
+    const url=URL.createObjectURL(new Blob(chunks,{type})); const name=((play.name||'play')+'_3D.'+ext).replace(/[^\w぀-ヿ一-龯.-]/g,'_');
+    toast(`録画できました <a href="${url}" download="${name}">保存する</a>`,0);
     rec=null; $('#rec').classList.remove('on'); $('#rec').textContent='🎬 録画';
   };
   t=0; snap=true; setPlaying(true); rec.start(); $('#rec').classList.add('on'); $('#rec').textContent='■ 停止';
   toast('最後まで再生すると自動で止まります');
 };
 
-// ---------- ループ ----------
-function resize(){ const w=innerWidth,h=innerHeight; renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); }
+// =====================================================================
+//  ループ・起動
+// =====================================================================
+function resize(){ renderer.setSize(innerWidth,innerHeight,false); camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize',resize);
 let last=performance.now();
 function frame(now){
   const dt=Math.min(0.05,(now-last)/1000); last=now;
+  step(dt);
+  requestAnimationFrame(frame);
+}
+function step(dt,noRender){
   if(playing){ t+=dt*speed; if(t>=TOTAL){ t=TOTAL; setPlaying(false); if(rec) setTimeout(()=>rec&&rec.stop(),300); } }
   const wasSnap=snap;
-  const {seg}=evaluate(Math.min(t,TOTAL-1e-6), playing?dt*speed:0);
+  const sdt = playing ? dt*speed : (wasSnap?0:0);
+  // 一時停止中は止める。シーク時は0.6秒前から積分して自然な姿勢にする
+  let seg;
+  if(wasSnap){ const t0=Math.max(0,t-0.6); evaluate(t0,0); for(let x=t0+1/30;x<t;x+=1/30) evaluate(Math.min(x,TOTAL-1e-6),1/30); seg=evaluate(Math.min(t,TOTAL-1e-6),1/30); }
+  else if(sdt>0) seg=evaluate(Math.min(t,TOTAL-1e-6),sdt);
+  else seg=segAt(Math.min(t,TOTAL-1e-6));
   snap=wasSnap; updateCamera(dt); snap=false;
   seek.value=Math.round(t/TOTAL*1000);
   $('#fi').textContent=`${seg.i+1} / ${SEGS.length}`;
-  renderer.render(scene,camera);
-  requestAnimationFrame(frame);
+  if(!noRender) renderer.render(scene,camera);
 }
-
-// ---------- 起動 ----------
 (async()=>{
-  const {play:pl, src} = await loadPlay(); play=pl;
-  const frames=(pl.frames||[]).filter(f=>f&&f.players&&f.players.length);
-  if(!frames.length){ play=DEMO; }
-  setupCourt(play.courtMode||'half');
-  buildSegments((play.frames||[]).filter(f=>f&&f.players&&f.players.length));
+  const {play:pl,src}=await loadPlay(); play=pl;
+  let frames=(pl.frames||[]).filter(f=>f&&f.players&&f.players.length);
+  if(!frames.length){ play=DEMO; frames=DEMO.frames; }
+  setupMap(play.courtMode||'half');
+  buildSegments(frames);
   $('#title').firstChild.textContent=play.name||'無題のプレー'; $('#src').textContent=src+' から読み込み';
-  buildScene();
-  const h0=SEGS[0].holder0; povId = h0 || Object.keys(people)[0];
+  scene.add(buildCourt());
+  const all={}; SEGS.forEach(s=>s.players.forEach(p=>{ all[String(p.id)]=p; }));
+  Object.values(all).forEach((p,i)=>{ const P=makePerson(String(p.id),p.type,p.num??'',i); people[P.id]=P; scene.add(P.group); });
+  povId=SEGS[0].holder0||Object.keys(people)[0];
   buildPovChips(); resetOrbit();
   $('#ticks').innerHTML=SEGS.map(s=>`<i style="left:${(s.start/TOTAL*100).toFixed(2)}%"></i>`).join('');
   resize(); snap=true; requestAnimationFrame(frame);
-  setTimeout(()=>setPlaying(true),400);
-  window.__diq3d={get t(){return t}, set t(v){t=v;snap=true;}, evaluate, render:()=>{updateCamera(0);renderer.render(scene,camera);}, setCam:m=>document.querySelector(`#cams button[data-cam="${m}"]`).click(), pause:()=>setPlaying(false), TOTAL:()=>TOTAL, dbg:()=>({cam:camera.position.toArray().map(v=>+v.toFixed(2)), povId, ppl:Object.values(people).map(P=>[P.id,+P.st.x.toFixed(2),+P.st.z.toFixed(2),+P.st.heading.toFixed(2),P.root.visible])})};
+  setTimeout(()=>setPlaying(true),500);
+  window.__diq3d={get t(){return t}, set t(v){t=v;snap=true;}, step, pause:()=>setPlaying(false), TOTAL:()=>TOTAL,
+    setCam:m=>document.querySelector(`#cams button[data-cam="${m}"]`).click(), orbit, people, ball, SEGS,
+    only:(ids)=>{ Object.values(people).forEach(P=>{ P.group.userData.hide=!ids.includes(P.id); }); },
+    focus:(id,r=3.2,az=0.6,pol=1.25,dy=0.9)=>{ const P=people[id]; orbit.tx=P.st.x; orbit.tz=P.st.z; orbit.ty=dy; orbit.r=r; orbit.az=P.st.yaw+az; orbit.pol=pol; },
+    sim:(t1,fps=30)=>{ setPlaying(false); t=0; snap=true; step(0); const n=Math.round(t1*fps); for(let i=0;i<n;i++){ playing=true; step(1/fps,true); } setPlaying(false); }};
 })();
+
 }
 </script>
 </body>
