@@ -72,6 +72,7 @@ button.on{background:var(--acc);color:#04210f;border-color:var(--acc);font-weigh
     <span class="grow"></span>
     <button id="spd">1x</button>
     <button id="lbl" class="on">番号</button>
+    <button id="spotBtn" class="on">スポット</button>
     <button id="rec">🎬 録画</button>
   </div>
 </div>
@@ -210,7 +211,10 @@ function resultOf(f){
 const SPD={cut:5.0, dribble:4.0, screen:3.4, move:4.4, lerp:4.2};
 const moveDur=(lenM,v)=> lenM<0.05 ? 0 : 0.45 + lenM/v;
 const HOLD=0.2;
-let SEGS=[], TOTAL=0;
+let SEGS=[], TOTAL=0, PLAY_FRAMES=null;
+// スポットライト演出：動く選手に光を当ててから動かす
+const SPOT={on:true, LEAD:0.75, dim:0, lights:[], vis:{}, mats:null, base:null};
+try{ const v=localStorage.getItem('diq3d_spot'); if(v!=null) SPOT.on=(v==='1'); }catch(e){}
 
 function posAtMove(m,tau){
   if(!m.dur) { const p=m.path.f(1); return {x:p.x+(m.off?m.off.x*0:0), z:p.z, u:1}; }
@@ -298,8 +302,11 @@ function buildSegments(frames){
         cur=rid;
       }
     });
+    // スポットライトが点いてから動き出す（全員の動き・パス等を少し遅らせる）
+    const LEAD = SPOT.on ? SPOT.LEAD : 0;
+    if(LEAD){ arr.forEach(m=>{ if(m.t0!=null){ m.t0+=LEAD; m.t1+=LEAD; } }); acts.forEach(a=>['t0','t1','release','arrive','transfer'].forEach(k=>{ if(a[k]!=null) a[k]+=LEAD; })); }
     const lastAct=acts.length?acts[acts.length-1].t1:0;
-    const dur=Math.max(L_end, lastAct, 0.6)+HOLD;
+    const dur=Math.max(L_end+LEAD, lastAct, 0.6)+HOLD;
     // 所持者がドリブル中のまま次へ行くか
     const hm=holder0&&moves[String(holder0.id)];
     const holderDribbleArrow = hm && hm.kind==='arrow' && (hm.atype==='dribble' || hm.lenM>0.3);
@@ -311,6 +318,9 @@ function buildSegments(frames){
     if(acts.length && acts[acts.length-1].kind==='shot'){ loose={x:acts[acts.length-1].basket.x+0.6, z:acts[acts.length-1].basket.z+acts[acts.length-1].basket.dir*1.6}; }
     else if(cur) loose=null;
     seg.endHolder=cur;
+    // 強調する選手：大きく動く選手と、パス・ハンドオフ・シュートに関わる選手
+    seg.spot=new Set(Object.entries(moves).filter(([id,m])=>!m.bench&&m.kind==='arrow'&&m.lenM>0.35&&m.dur>0).map(([id])=>id));
+    acts.forEach(a=>{ if(a.from) seg.spot.add(a.from); if(a.to) seg.spot.add(a.to); });
     SEGS.push(seg); TOTAL+=dur;
   }
   // 次のフレームでも続けて動く選手は、フレームの境目で止まらずにそのまま動き続ける
@@ -337,7 +347,7 @@ scene.background=new THREE.Color(0x04060c);
 scene.fog=new THREE.Fog(0x04060c,60,140);
 const camera=new THREE.PerspectiveCamera(50,1,0.05,300);
 // 会場照明：アリーナは暗く、コートだけを強いライトで照らす
-scene.add(new THREE.HemisphereLight(0xdfe6ff,0x1a1208,0.42));
+const hemi=new THREE.HemisphereLight(0xdfe6ff,0x1a1208,0.42); scene.add(hemi);
 const sun=new THREE.DirectionalLight(0xffffff,0.7);
 sun.position.set(-6,24,8); sun.castShadow=true; sun.shadow.mapSize.set(innerWidth<900?1024:2048,innerWidth<900?1024:2048); sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.02;
 Object.assign(sun.shadow.camera,{left:-17,right:17,top:20,bottom:-20,near:2,far:60});
@@ -514,7 +524,7 @@ function buildArena(){
   [[0,0,2.71,0,7.2,4.2],[0,0,-2.71,Math.PI,7.2,4.2],[3.71,0,0,Math.PI/2,5.2,4.2],[-3.71,0,0,-Math.PI/2,5.2,4.2]].forEach(([x,y,z,ry,w,h])=>{ const m=new THREE.Mesh(new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:scr(w,h),toneMapped:false})); m.position.set(x,y,z); m.rotation.y=ry; jb.add(m); });
   const ring=new THREE.Mesh(new THREE.CylinderGeometry(4.6,4.6,0.5,48,1,true),new THREE.MeshBasicMaterial({color:0x1e66ff,side:THREE.DoubleSide,toneMapped:false})); ring.position.y=-2.6; jb.add(ring);
   const ring2=new THREE.Mesh(new THREE.CylinderGeometry(4.6,4.6,0.14,48,1,true),new THREE.MeshBasicMaterial({color:0xe8b230,side:THREE.DoubleSide,toneMapped:false})); ring2.position.y=2.4; jb.add(ring2);
-  g.add(jb);
+  g.add(jb); ARENA.jb=jb;
   // --- 天井の照明リグと光の筋 ---
   const lampG=new THREE.SphereGeometry(0.22,10,8), lampM=new THREE.MeshBasicMaterial({color:0xfff6dd,toneMapped:false});
   const lamps=new THREE.InstancedMesh(lampG,lampM,60); let li=0;
@@ -574,7 +584,7 @@ function buildHoop(b){
 //  身長1.60m基準（Drillis & Contini の身体部位比率）。身長は選手ごとに拡大縮小。
 // =====================================================================
 // 骨格の基準位置：MakeHuman（CC0）から生成した女子選手モデル（身長1.60m）
-const MH={"rest":{"pelvis":[0.0,0.88652,0.01563],"spine":[0.0,0.97493,-0.00693],"chest":[0.0,1.20226,0.01336],"neck":[0.0,1.35008,-0.00158],"head":[0.0,1.46245,0.04331],"clavL":[0.02434,1.27848,0.01859],"uarmL":[0.15661,1.26092,0.021],"farmL":[0.31638,1.08945,0.02515],"handL":[0.42768,0.96477,0.16323],"thighL":[0.089,0.83652,0.01563],"shinL":[0.13091,0.4819,0.04827],"footL":[0.15373,0.06497,0.0246],"toeL":[0.16503,0.02457,0.13635],"clavR":[-0.02434,1.27848,0.01859],"uarmR":[-0.15661,1.26092,0.021],"farmR":[-0.31638,1.08945,0.02515],"handR":[-0.42768,0.96477,0.16323],"thighR":[-0.089,0.83652,0.01563],"shinR":[-0.13091,0.4819,0.04827],"footR":[-0.15373,0.06497,0.0246],"toeR":[-0.16503,0.02457,0.13635]},"extra":{"fingertipL":[0.47313,0.85652,0.26715],"index1L":[0.45163,0.9268,0.24132],"pinky1L":[0.47243,0.90594,0.19431],"toetipL":[0.16944,0.01197,0.17655],"fingertipR":[-0.47313,0.85652,0.26715],"index1R":[-0.45163,0.9268,0.24132],"pinky1R":[-0.47243,0.90594,0.19431],"toetipR":[-0.16944,0.01197,0.17655],"joint-l-eye":[0.02916,1.49497,0.11545],"joint-r-eye":[-0.02916,1.49497,0.11545],"joint-head":[-0.0,1.46245,0.04331],"joint-head-2":[0.0,1.60144,0.03904]},"chestFront":0.1255,"chestBack":-0.0663,"layout":{"pos":[0,"<f4",[14517,3]],"nor":[174204,"<f4",[14517,3]],"uv":[348408,"<f4",[14517,2]],"si":[464544,"|u1",[14517,4]],"sw":[522612,"<f4",[14517,4]],"idx":[754884,"<u4",[80268]],"hpos":[1075956,"<f4",[1267,3]],"hnor":[1091160,"<f4",[1267,3]],"huv":[1106364,"<f4",[1267,2]],"hsi":[1116500,"|u1",[1267,4]],"hsw":[1121568,"<f4",[1267,4]],"hidx":[1141840,"<u4",[6984]],"epos":[1169776,"<f4",[630,3]],"enor":[1177336,"<f4",[630,3]],"euv":[1184896,"<f4",[630,2]],"esi":[1189936,"|u1",[630,4]],"esw":[1192456,"<f4",[630,4]],"eidx":[1202536,"<u4",[3360]]},"regions":{"skin":0,"jersey":1,"trim":2,"panel":3,"shorts":4,"stripe":5,"sock":6,"sockstripe":7,"shoe":8,"accent":9,"sole":10,"brow":11,"lip":12}};
+const MH={"rest":{"pelvis":[0.0,0.88316,0.01557],"spine":[0.0,0.97101,-0.0069],"chest":[0.0,1.19743,0.01331],"neck":[0.0,1.34465,-0.00157],"head":[0.0,1.45657,0.04313],"clavL":[0.02425,1.27334,0.01852],"uarmL":[0.15598,1.25586,0.02092],"farmL":[0.31511,1.08507,0.02505],"handL":[0.42596,0.96089,0.16257],"thighL":[0.08864,0.83316,0.01557],"shinL":[0.13038,0.47996,0.04808],"footL":[0.15312,0.06471,0.0245],"toeL":[0.16437,0.02447,0.1358],"clavR":[-0.02425,1.27334,0.01852],"uarmR":[-0.15598,1.25586,0.02092],"farmR":[-0.31511,1.08507,0.02505],"handR":[-0.42596,0.96089,0.16257],"thighR":[-0.08864,0.83316,0.01557],"shinR":[-0.13038,0.47996,0.04808],"footR":[-0.15312,0.06471,0.0245],"toeR":[-0.16437,0.02447,0.1358]},"extra":{"fingertipL":[0.47123,0.85308,0.26608],"index1L":[0.44981,0.92307,0.24035],"pinky1L":[0.47053,0.9023,0.19353],"toetipL":[0.16876,0.01192,0.17584],"fingertipR":[-0.47123,0.85308,0.26608],"index1R":[-0.44981,0.92307,0.24035],"pinky1R":[-0.47053,0.9023,0.19353],"toetipR":[-0.16876,0.01192,0.17584],"joint-l-eye":[0.02832,1.48897,0.11499],"joint-r-eye":[-0.02832,1.48897,0.11499],"joint-head":[0.0,1.45657,0.04313],"joint-head-2":[0.0,1.59493,0.03889]},"chestFront":0.125,"chestBack":-0.0661,"layout":{"pos":[0,"<f4",[14517,3]],"nor":[174204,"<f4",[14517,3]],"uv":[348408,"<f4",[14517,2]],"si":[464544,"|u1",[14517,4]],"sw":[522612,"<f4",[14517,4]],"idx":[754884,"<u4",[80268]],"hpos":[1075956,"<f4",[3439,3]],"hnor":[1117224,"<f4",[3439,3]],"huv":[1158492,"<f4",[3439,2]],"hsi":[1186004,"|u1",[3439,4]],"hsw":[1199760,"<f4",[3439,4]],"hidx":[1254784,"<u4",[9156]],"epos":[1291408,"<f4",[630,3]],"enor":[1298968,"<f4",[630,3]],"euv":[1306528,"<f4",[630,2]],"esi":[1311568,"|u1",[630,4]],"esw":[1314088,"<f4",[630,4]],"eidx":[1324168,"<u4",[3360]],"hdat":[1337608,"<f4",[3439,4]],"lpos":[1392632,"<f4",[250,3]],"lnor":[1395632,"<f4",[250,3]],"luv":[1398632,"<f4",[250,2]],"lsi":[1400632,"|u1",[250,4]],"lsw":[1401632,"<f4",[250,4]],"lidx":[1405632,"<u4",[1104]]},"regions":{"skin":0,"jersey":1,"trim":2,"panel":3,"shorts":4,"stripe":5,"sock":6,"sockstripe":7,"shoe":8,"accent":9,"sole":10,"brow":11,"lip":12},"faceBox":[0.664606,0.27348,0.332909,0.419375]};
 const SD=side=>side>0?'L':'R', RV=k=>new V3(...MH.rest[k]);
 const SH=side=>RV('uarm'+SD(side)), EL=side=>RV('farm'+SD(side)), WR=side=>RV('hand'+SD(side)), FT=side=>new V3(...MH.extra['fingertip'+SD(side)]);
 const HIPJ=side=>RV('thigh'+SD(side)), KNEE=side=>RV('shin'+SD(side)), ANK=side=>RV('foot'+SD(side)), TOE=side=>RV('toe'+SD(side));
@@ -643,12 +653,18 @@ async function loadModel(){
     g.setAttribute('skinIndex',new THREE.Uint16BufferAttribute(Array.from(A(si)),4)); g.setAttribute('skinWeight',new THREE.BufferAttribute(A(sw),4));
     g.setIndex(new THREE.BufferAttribute(A(idx),1)); g.computeBoundingSphere(); return g; };
   MODEL.body=mk('pos','nor','uv','si','sw','idx'); MODEL.hair=mk('hpos','hnor','huv','hsi','hsw','hidx'); MODEL.eyes=mk('epos','enor','euv','esi','esw','eidx');
+  MODEL.hair.setAttribute('hdat',new THREE.BufferAttribute(A('hdat'),4)); MODEL.lash=mk('lpos','lnor','luv','lsi','lsw','lidx');
   const tl=new THREE.TextureLoader(), ld=u=>new Promise((res,rej)=>tl.load(ASSET+u,res,undefined,rej));
-  [MODEL.region,MODEL.detail,MODEL.eye]=await Promise.all([ld('player_region.png'),ld('player_detail.jpg'),ld('player_eye.jpg')]);
+  [MODEL.region,MODEL.detail,MODEL.eye,MODEL.face,MODEL.faceAux]=await Promise.all([ld('player_region.png'),ld('player_detail.jpg'),ld('player_eye.jpg'),ld('player_face.jpg'),ld('player_faceaux.jpg')]);
+  MODEL.face.encoding=THREE.sRGBEncoding; [MODEL.face,MODEL.faceAux].forEach(x=>{ x.anisotropy=4; });
   MODEL.region.magFilter=MODEL.region.minFilter=THREE.NearestFilter; MODEL.region.generateMipmaps=false;
   MODEL.detail.wrapS=MODEL.detail.wrapT=THREE.RepeatWrapping;
   MODEL.eye.encoding=THREE.sRGBEncoding;
-  MODEL.hairTex=txtCanvas(256,256,(c,W,H)=>{ c.fillStyle='#808080'; c.fillRect(0,0,W,H); for(let i=0;i<900;i++){ const x=Math.random()*W, l=40+Math.random()*90; c.strokeStyle=`rgba(${Math.random()<.5?255:0},${Math.random()<.5?255:0},${Math.random()<.5?255:0},0)`; c.strokeStyle=`rgba(255,255,255,${0.05+Math.random()*0.18})`; if(Math.random()<.5) c.strokeStyle=`rgba(0,0,0,${0.08+Math.random()*0.2})`; c.lineWidth=0.6+Math.random()*1.2; c.beginPath(); const y=Math.random()*H; c.moveTo(x,y); c.lineTo(x+(Math.random()-0.5)*6,y+l); c.stroke(); } });
+  // 髪の毛の筋（縦方向に細い線を重ねる）
+  MODEL.hairTex=txtCanvas(512,512,(c,W,H)=>{ c.fillStyle='#7a7a7a'; c.fillRect(0,0,W,H);
+    for(let i=0;i<2600;i++){ const x=Math.random()*W, y=Math.random()*H, l=120+Math.random()*380, v=Math.random(); const g=v<0.5?Math.floor(20+v*120):Math.floor(140+v*115);
+      c.strokeStyle=`rgba(${g},${g},${g},${0.25+Math.random()*0.5})`; c.lineWidth=0.5+Math.random()*1.3; c.beginPath(); c.moveTo(x,y); c.bezierCurveTo(x+(Math.random()-0.5)*8,y+l*0.33,x+(Math.random()-0.5)*8,y+l*0.66,x+(Math.random()-0.5)*10,y+l); c.stroke();
+      c.beginPath(); c.moveTo(x,y-H); c.lineTo(x,y-H+l); c.stroke(); } });
   MODEL.hairTex.wrapS=MODEL.hairTex.wrapT=THREE.RepeatWrapping; MODEL.hairTex.encoding=THREE.LinearEncoding;
 }
 const RID=MH.regions;
@@ -662,32 +678,106 @@ function bodyMaterial(T,skinHex){
   const m=new THREE.MeshStandardMaterial({roughness:1,metalness:0,skinning:true,envMapIntensity:0.55});
   m.defines={USE_UV:''};
   m.onBeforeCompile=sh=>{
-    Object.assign(sh.uniforms,{regionMap:{value:MODEL.region},detailMap:{value:MODEL.detail},pal:{value:pal},rgh:{value:rgh}});
+    Object.assign(sh.uniforms,{regionMap:{value:MODEL.region},detailMap:{value:MODEL.detail},pal:{value:pal},rgh:{value:rgh},
+      faceMap:{value:MODEL.face},faceAux:{value:MODEL.faceAux},faceBox:{value:new THREE.Vector4(...MH.faceBox)}});
     sh.fragmentShader=sh.fragmentShader
-      .replace('#include <common>','#include <common>\nuniform sampler2D regionMap; uniform sampler2D detailMap; uniform vec3 pal[16]; uniform float rgh[16]; float regR;')
+      .replace('#include <common>',`#include <common>
+uniform sampler2D regionMap; uniform sampler2D detailMap; uniform vec3 pal[16]; uniform float rgh[16]; float regR;
+uniform sampler2D faceMap; uniform sampler2D faceAux; uniform vec4 faceBox; float skinK; float inFace; vec3 fAux; vec2 fUv;
+vec3 perturbSkin(vec3 p, vec3 n, vec2 d, float fd){ vec3 sx=dFdx(p), sy=dFdy(p); vec3 r1=cross(sy,n), r2=cross(n,sx); float det=dot(sx,r1)*fd; vec3 g=sign(det)*(d.x*r1+d.y*r2); return normalize(abs(det)*n-g); }`)
       .replace('#include <map_fragment>',`
         int rid=int(texture2D(regionMap,vUv).r*255.0+0.5);
         vec3 rc=pal[0]; regR=rgh[0];
         for(int i=0;i<16;i++){ if(i==rid){ rc=pal[i]; regR=rgh[i]; } }
         float d1=texture2D(detailMap,vUv*2.0).r, d2=texture2D(detailMap,vUv*17.0).r;
         float k = rid==0 ? (0.92+0.14*d1+0.05*(d2-0.5)) : (0.97+0.05*d1+0.10*(d2-0.5));
-        diffuseColor.rgb *= rc*k;`)
-      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n  roughnessFactor = regR;');
+        skinK = rid==0 ? 1.0 : 0.0;
+        fUv = (vUv-faceBox.xy)/faceBox.zw;
+        inFace = skinK*step(0.0,fUv.x)*step(fUv.x,1.0)*step(0.0,fUv.y)*step(fUv.y,1.0);
+        fAux = texture2D(faceAux,clamp(fUv,0.0,1.0)).rgb;
+        vec3 fc = texture2D(faceMap,clamp(fUv,0.0,1.0)).rgb*1.25;
+        diffuseColor.rgb *= rc*mix(k,1.0,inFace*0.7)*mix(vec3(1.0),fc,inFace);`)
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\n  roughnessFactor = mix(regR, fAux.r, inFace);')
+      .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        { float h0=texture2D(faceAux,clamp(fUv,0.0,1.0)).g; vec2 dh=vec2(dFdx(h0),dFdy(h0))*0.00022*inFace; normal=perturbSkin(-vViewPosition,normal,dh,faceDirection); }`)
+      .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+        #if NUM_DIR_LIGHTS > 0
+        if(skinK>0.5){ // 肌：光が少し内側に回り込む（赤みのある影の境目）
+          for(int i=0;i<NUM_DIR_LIGHTS;i++){ vec3 L=directionalLights[i].direction; float nl=dot(normal,L);
+            float wrap=clamp((nl+0.5)/1.5,0.0,1.0)-clamp(nl,0.0,1.0);
+            reflectedLight.directDiffuse += directionalLights[i].color*wrap*diffuseColor.rgb*vec3(0.38,0.11,0.05)*(0.5+0.9*mix(0.35,fAux.b,inFace)); }
+        }
+        #endif`);
+  };
+  m.extensions={derivatives:true};
+  return m;
+}
+const HAIRC=['#2a1c13','#33211560','#1f1611'].map(c=>c.slice(0,7));
+// 髪：毛の筋＋毛の流れに沿った2本のハイライト（Kajiya-Kay）。生え際は細かくぼかす
+function hairMaterial(idx){
+  const m=new THREE.MeshStandardMaterial({color:0xffffff,roughness:0.78,metalness:0,skinning:true,side:THREE.DoubleSide,envMapIntensity:0.25,transparent:true});
+  m.defines={USE_UV:''}; m.extensions={derivatives:true};
+  const col=new THREE.Color(HAIRC[idx%HAIRC.length]).convertSRGBToLinear();
+  m.onBeforeCompile=sh=>{
+    Object.assign(sh.uniforms,{hairCol:{value:col},strandMap:{value:MODEL.hairTex}});
+    sh.vertexShader=sh.vertexShader
+      .replace('#include <common>','#include <common>\nattribute vec4 hdat; varying vec4 vH; varying vec3 vTan;')
+      .replace('#include <skinnormal_vertex>',`#include <skinnormal_vertex>
+        vec3 tObj=hdat.yzw;
+        #ifdef USE_SKINNING
+          tObj=(skinMatrix*vec4(tObj,0.0)).xyz;
+        #endif
+        vTan=normalize(normalMatrix*tObj); vH=hdat;`);
+    sh.fragmentShader=sh.fragmentShader
+      .replace('#include <common>','#include <common>\nuniform vec3 hairCol; uniform sampler2D strandMap; varying vec4 vH; varying vec3 vTan; float hShine;')
+      .replace('#include <map_fragment>',`
+        float band=step(20.0,vH.x);
+        vec2 suv=vec2(vUv.x*9.0,vUv.y*1.6);
+        float st=texture2D(strandMap,suv).r, st2=texture2D(strandMap,suv*vec2(2.7,0.8)+vec2(0.31,0.17)).r;
+        float fine=st*0.6+st2*0.4;
+        vec3 c=hairCol*(0.3+1.7*fine*fine);
+        diffuseColor.rgb=mix(c,vec3(0.025,0.02,0.02),band);
+        float a=band>0.5?1.0:smoothstep(-0.0075,0.0035,vH.x+(st-0.5)*0.014+(st2-0.5)*0.006);
+        if(a<0.04) discard;
+        diffuseColor.a=a; hShine=(0.6+0.8*fine)*(1.0-band);`)
+      .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+        { vec3 T=normalize(vTan); vec3 V=geometry.viewDir;
+          #if NUM_DIR_LIGHTS > 0
+          for(int i=0;i<NUM_DIR_LIGHTS;i++){ vec3 L=directionalLights[i].direction; vec3 H=normalize(L+V);
+            float t1=dot(normalize(T+normal*0.12),H), t2=dot(normalize(T-normal*0.18),H);
+            float s1=pow(sqrt(max(0.0,1.0-t1*t1)),90.0), s2=pow(sqrt(max(0.0,1.0-t2*t2)),24.0);
+            float nl=clamp(dot(normal,L)*0.6+0.4,0.0,1.0);
+            reflectedLight.directSpecular+=directionalLights[i].color*nl*hShine*(0.16*s1+0.4*s2*(diffuseColor.rgb*5.0+0.03)); }
+          #endif
+        }`);
   };
   return m;
 }
-const HAIRC=['#1a120d','#2a1a11','#120d0a'];
-function hairMaterial(idx){ return new THREE.MeshStandardMaterial({color:new THREE.Color(HAIRC[idx%HAIRC.length]).convertSRGBToLinear(),map:MODEL.hairTex,roughness:0.42,metalness:0,skinning:true,side:THREE.DoubleSide,envMapIntensity:0.8}); }
-function eyeMaterial(){ return new THREE.MeshStandardMaterial({map:MODEL.eye,roughness:0.12,metalness:0,skinning:true,envMapIntensity:1}); }
+// 目：濡れたように光る角膜（クリアコート）
+function eyeMaterial(){ return new THREE.MeshPhysicalMaterial({map:MODEL.eye,roughness:0.32,metalness:0,clearcoat:1,clearcoatRoughness:0.04,skinning:true,envMapIntensity:1.1}); }
+// まつ毛：根元が濃く先が細い
+function lashMaterial(){
+  const m=new THREE.MeshStandardMaterial({color:0x0b0806,roughness:0.6,metalness:0,skinning:true,side:THREE.DoubleSide,transparent:true,depthWrite:false});
+  m.defines={USE_UV:''};
+  m.onBeforeCompile=sh=>{ sh.fragmentShader=sh.fragmentShader.replace('#include <map_fragment>',`
+    float up=step(1.5,vUv.y), tt=clamp(vUv.y-2.0*up,0.0,1.0), al=vUv.x;
+    float strands=0.5+0.5*sin(al*mix(48.0,80.0,up)*6.2832);
+    float aU=pow(1.0-smoothstep(0.0,1.0,tt),0.5)*mix(0.45,1.0,strands);
+    float aL=0.28*(1.0-smoothstep(0.0,0.35,tt))*mix(0.3,1.0,strands);
+    float a=mix(aL,aU,up)*smoothstep(0.0,0.1,al)*smoothstep(1.0,0.85,al);
+    if(a<0.03) discard; diffuseColor.a=a;`); };
+  return m;
+}
 function makePerson(id,type,num,idx){
   const T=TEAM[type]||TEAM.offense;
   const mesh=new THREE.SkinnedMesh(MODEL.body,bodyMaterial(T,SKIN[idx%SKIN.length])); mesh.castShadow=true; mesh.receiveShadow=true; mesh.frustumCulled=false;
   const hair=new THREE.SkinnedMesh(MODEL.hair,hairMaterial(idx)); hair.castShadow=true; hair.frustumCulled=false;
   const eyes=new THREE.SkinnedMesh(MODEL.eyes,eyeMaterial()); eyes.frustumCulled=false;
+  const lash=new THREE.SkinnedMesh(MODEL.lash,lashMaterial()); lash.frustumCulled=false; lash.renderOrder=3; hair.renderOrder=2;
   const bones=BDEF.map(([n])=>{ const b=new THREE.Bone(); b.name=n; return b; });
   BDEF.forEach(([n,p],i)=>{ bones[i].position.copy(REST_OFF[i]); if(p<0) mesh.add(bones[i]); else bones[p].add(bones[i]); });
-  const group=new THREE.Group(); group.add(mesh); group.add(hair); group.add(eyes);
-  mesh.updateMatrixWorld(true); const skel=new THREE.Skeleton(bones); mesh.bind(skel); hair.bind(skel,mesh.bindMatrix); eyes.bind(skel,mesh.bindMatrix);
+  const group=new THREE.Group(); group.add(mesh); group.add(hair); group.add(eyes); group.add(lash);
+  mesh.updateMatrixWorld(true); const skel=new THREE.Skeleton(bones); mesh.bind(skel); hair.bind(skel,mesh.bindMatrix); eyes.bind(skel,mesh.bindMatrix); lash.bind(skel,mesh.bindMatrix);
   // 背番号・胸の番号（ジャージの表面に）
   const cz=BDEF[B.chest][2].z, cy=BDEF[B.chest][2].y;
   const bm=new THREE.MeshStandardMaterial({map:numberTex(num,T,false),transparent:true,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2,roughness:0.6});
@@ -889,7 +979,7 @@ function assignRoles(seg,tau,bs,pos){
   Object.keys(pos).forEach(id=>{
     const P=people[id], m=seg.moves[id], r={type:P.type, act:null, fixed:false, look:null, face:null};
     // スクリーン
-    if(m&&((m.kind==='arrow'&&m.atype==='screen' && tau>=m.t1-0.12)||(m.holdScreen&&tau<m.holdScreen))){
+    if(m&&((m.kind==='arrow'&&m.atype==='screen' && tau>=m.t1-0.12)||(m.holdScreen&&tau<m.t0))){
       r.act='screen'; r.fixed=true;
       if(m.screenFace==null){ // スクリーンをかける相手（自分のマーク以外で一番近いDF）
         const sp=posAtMove(m,m.t1); let best=null,bd=Infinity;
@@ -1351,11 +1441,16 @@ function updateArms(P,r,bs,dt){
       tgt[-lead]={wrist:new V3(-lead*0.28,1.05,0.2),pole:new V3(-lead,-0.4,-0.3),n:new V3(0,0,1),f:new V3(-lead*0.3,-0.4,1)}; }
     else if(r.onBall){ // 片手はボールの高さ、片手は上（パス・シュートを防ぐ）
       tgt[lead]={wrist:new V3(lead*0.3,pelY-0.02,0.38),pole:new V3(lead*0.7,-0.6,-0.3),n:new V3(0,1,0.4),f:new V3(lead*0.2,0,1)};
-      tgt[-lead]={wrist:new V3(-lead*0.27,chestY+0.3,0.3),pole:new V3(-lead*0.8,-0.5,0),n:new V3(0,0,1),f:new V3(0,1,0.3)}; }
+      tgt[-lead]={wrist:new V3(-lead*0.44,chestY+0.46,0.2),pole:new V3(-lead*0.9,-0.4,-0.2),n:new V3(0,0,1),f:new V3(-lead*0.15,1,0.2)}; }
     else if(st._mode!=='run'){ // ディナイ／ヘルプ：両腕を広げる
       const bl=bB.x>=0?1:-1;
       tgt[bl]={wrist:new V3(bl*0.5,chestY-0.05,0.25),pole:new V3(bl*0.4,-0.7,-0.5),n:new V3(0,0,1),f:new V3(bl,0.2,0.4)};
       tgt[-bl]={wrist:new V3(-bl*0.42,pelY+0.05,0.2),pole:new V3(-bl*0.5,-0.7,-0.4),n:new V3(0,0,1),f:new V3(-bl,0,0.3)}; }
+    // 相手の顔や体に手がめり込まないよう、相手のまわりから外へ出す
+    [1,-1].forEach(k=>{ const T=tgt[k]; if(!T||!T.wrist) return; const W=toWorld(P,T.wrist,new V3());
+      Object.values(people).forEach(Q=>{ if(Q===P||!Q.group.visible) return; const dx=W.x-Q.st.x, dz=W.z-Q.st.z, d=Math.hypot(dx,dz), R=0.27*Q.s;
+        if(d<R && W.y<1.8*Q.s){ const kk=R/Math.max(d,1e-3); W.x=Q.st.x+dx*kk; W.z=Q.st.z+dz*kk; } });
+      T.wrist.copy(toBody(P,W,new V3())); });
   }
   if(r.act==='screen'){ // 腕は胸の前で組む（体に密着）
     tgt[1]={wrist:new V3(-0.06,chestY+0.02,0.17),pole:new V3(0.9,-0.4,0),n:new V3(0,0,-1),f:new V3(-1,0.2,0)};
@@ -1484,8 +1579,32 @@ function applyBones(P){
 const orbit={az:0,pol:0.95,r:19,tx:0,ty:0.8,tz:0}, pov={yaw:0}, tvc={z:0,x:0};
 function resetOrbit(){
   const portrait=innerHeight>innerWidth;
-  if(MODE==='half'){ orbit.tx=0; orbit.tz=-7.8; orbit.ty=0.6; orbit.r=portrait?17.5:15; orbit.pol=portrait?0.78:0.98; orbit.az=0; }
-  else { orbit.tx=0; orbit.tz=0; orbit.ty=0.6; orbit.r=portrait?36:27; orbit.pol=portrait?0.62:0.88; orbit.az=portrait?0:Math.PI/2; }
+  if(MODE==='half'){ orbit.tx=0; orbit.tz=-7.8; orbit.ty=0.6; orbit.r=portrait?17.5:15; orbit.pol=portrait?0.55:0.92; orbit.az=0; }
+  else { orbit.tx=0; orbit.tz=0; orbit.ty=0.6; orbit.r=portrait?36:27; orbit.pol=portrait?0.6:0.82; orbit.az=portrait?0:Math.PI/2; }
+  fitOrbit();
+}
+// コート全体（ライン＋ゴール）が、上のボタンと下の操作バーの間にちょうど収まる距離・位置にする
+function fitOrbit(){
+  const W=innerWidth, H=innerHeight; if(!W||!H) return;
+  const topR=$('#top')?$('#top').getBoundingClientRect().bottom:60, botR=$('#bottom')?$('#bottom').getBoundingClientRect().top:H-120;
+  const yTop=1-2*(topR+6)/H, yBot=1-2*(botR-6)/H, xLim=0.96;
+  const z0=MODE==='half'?-14:-14, z1=MODE==='half'?0.2:14;
+  const pts=[]; [-7.6,7.6].forEach(x=>[z0-0.3,z1].forEach(z=>pts.push(new V3(x,0,z))));
+  (MODE==='half'?[-1]:[-1,1]).forEach(sg=>pts.push(new V3(0,3.95,sg*(14-1.2)),new V3(0.9,3.95,sg*(14-1.2)),new V3(-0.9,3.95,sg*(14-1.2))));
+  const cam=camera.clone(); cam.aspect=W/H; cam.fov=cam.aspect<1?58:46; cam.updateProjectionMatrix();
+  const proj=()=>{ const o=orbit, sp=Math.sin(o.pol); cam.position.set(o.tx+o.r*sp*Math.sin(o.az), o.ty+o.r*Math.cos(o.pol), o.tz+o.r*sp*Math.cos(o.az)); cam.lookAt(o.tx,o.ty,o.tz); cam.updateMatrixWorld(true);
+    let a=Infinity,b=-Infinity,c=Infinity,d=-Infinity; pts.forEach(p=>{ const q=p.clone().project(cam); a=Math.min(a,q.x); b=Math.max(b,q.x); c=Math.min(c,q.y); d=Math.max(d,q.y); }); return {x0:a,x1:b,y0:c,y1:d}; };
+  const fwd=new V3(-Math.sin(orbit.az),0,-Math.cos(orbit.az));
+  for(let it=0;it<4;it++){
+    let lo=4, hi=150;
+    for(let k=0;k<30;k++){ const m=(lo+hi)/2; orbit.r=m; const bb=proj(); const ok=(bb.x1-bb.x0)<=2*xLim && (bb.y1-bb.y0)<=(yTop-yBot)*0.97; if(ok) hi=m; else lo=m; }
+    orbit.r=hi;
+    // 上下の余白が同じになるよう、注視点を奥行き方向にずらす
+    const bb=proj(), err=((bb.y1+bb.y0)/2)-((yTop+yBot)/2);
+    const base={tx:orbit.tx,tz:orbit.tz}; orbit.tx+=fwd.x*0.5; orbit.tz+=fwd.z*0.5; const bb2=proj(); const dd=(((bb2.y1+bb2.y0)/2)-((bb.y1+bb.y0)/2))/0.5;
+    orbit.tx=base.tx; orbit.tz=base.tz;
+    if(Math.abs(dd)>1e-4){ const mv=-err/dd; orbit.tx+=fwd.x*mv; orbit.tz+=fwd.z*mv; }
+  }
 }
 function updateCamera(dt){
   const asp=camera.aspect;
@@ -1515,14 +1634,14 @@ const ptrs=new Map(); let pinch0=0,r0=0;
 renderer.domElement.addEventListener('pointerdown',e=>{ renderer.domElement.setPointerCapture(e.pointerId); ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY}); if(ptrs.size===2){ const [a,b]=[...ptrs.values()]; pinch0=Math.hypot(a.x-b.x,a.y-b.y); r0=orbit.r; } });
 renderer.domElement.addEventListener('pointermove',e=>{
   const p=ptrs.get(e.pointerId); if(!p) return;
-  const dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY;
+  const dx=e.clientX-p.x, dy=e.clientY-p.y; p.x=e.clientX; p.y=e.clientY; if(Math.abs(dx)+Math.abs(dy)>2) orbit.moved=true;
   if(ptrs.size===2){ const [a,b]=[...ptrs.values()]; const d=Math.hypot(a.x-b.x,a.y-b.y); if(pinch0) orbit.r=clamp(r0*pinch0/d,3,60); return; }
   if(camMode==='orbit'){ orbit.az-=dx*0.006; orbit.pol=clamp(orbit.pol-dy*0.005,0.1,1.5); }
   else if(camMode==='pov') pov.yaw-=dx*0.006;
 });
 const pup=e=>{ ptrs.delete(e.pointerId); pinch0=0; };
 renderer.domElement.addEventListener('pointerup',pup); renderer.domElement.addEventListener('pointercancel',pup);
-renderer.domElement.addEventListener('wheel',e=>{ e.preventDefault(); orbit.r=clamp(orbit.r*(1+e.deltaY*0.001),3,60); },{passive:false});
+renderer.domElement.addEventListener('wheel',e=>{ e.preventDefault(); orbit.moved=true; orbit.r=clamp(orbit.r*(1+e.deltaY*0.001),3,60); },{passive:false});
 
 // =====================================================================
 //  UI
@@ -1535,10 +1654,14 @@ const jumpTo=d=>{ const s=segAt(t); let i=s.i+d; if(d<0&&t-s.start>0.4) i=s.i; i
 $('#prev').onclick=()=>jumpTo(-1); $('#next').onclick=()=>jumpTo(1);
 const SPEEDS=[0.5,1,2]; $('#spd').onclick=()=>{ speed=SPEEDS[(SPEEDS.indexOf(speed)+1)%SPEEDS.length]; $('#spd').textContent=speed+'x'; };
 $('#lbl').onclick=()=>{ showLabels=!showLabels; $('#lbl').classList.toggle('on',showLabels); };
+$('#spotBtn').classList.toggle('on',SPOT.on);
+$('#spotBtn').onclick=()=>{ if(!PLAY_FRAMES) return; SPOT.on=!SPOT.on; $('#spotBtn').classList.toggle('on',SPOT.on); try{ localStorage.setItem('diq3d_spot',SPOT.on?'1':'0'); }catch(e){}
+  const si=segAt(Math.min(t,TOTAL-1e-6)).i; buildSegments(PLAY_FRAMES); t=SEGS[Math.min(si,SEGS.length-1)].start; snap=true;
+  $('#ticks').innerHTML=SEGS.map(s=>`<i style="left:${(s.start/TOTAL*100).toFixed(2)}%"></i>`).join(''); };
 document.querySelectorAll('#cams button').forEach(b=>b.onclick=()=>{
   camMode=b.dataset.cam; document.querySelectorAll('#cams button').forEach(x=>x.classList.toggle('on',x===b));
   $('#pov').classList.toggle('show',camMode==='pov'); $('#hint').classList.toggle('show',camMode==='pov'); pov.yaw=0;
-  if(camMode==='orbit') resetOrbit();
+  if(camMode==='orbit'){ orbit.moved=false; resetOrbit(); }
 });
 function buildPovChips(){
   const box=$('#pov'); box.innerHTML='';
@@ -1573,6 +1696,51 @@ $('#rec').onclick=()=>{
 // =====================================================================
 function resize(){ renderer.setSize(innerWidth,innerHeight,false); camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize',resize);
+addEventListener('resize',()=>{ if(camMode==='orbit'&&!orbit.moved&&Object.keys(people).length) resetOrbit(); });
+// =====================================================================
+//  スポットライト（動く選手を強調し、まわりを少し暗くする）
+// =====================================================================
+const SPOT_N=4;   // 実際に照らすライトの数（数を固定してシェーダーの作り直しを防ぐ）
+for(let i=0;i<SPOT_N;i++){ const L=new THREE.SpotLight(0xfff1dc,0,0,0.1,0.55,1); L.position.set(0,15,0); scene.add(L); scene.add(L.target); SPOT.lights.push(L); }
+const spotConeGeo=new THREE.CylinderGeometry(0.16,1.05,13,40,1,true); spotConeGeo.translate(0,6.5,0);
+const spotConeMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,side:THREE.DoubleSide,fog:false,
+  uniforms:{op:{value:0}},
+  vertexShader:`varying float vY; varying vec3 vN, vV; void main(){ vY=position.y/13.0; vec4 mv=modelViewMatrix*vec4(position,1.0); vN=normalize(normalMatrix*normal); vV=normalize(-mv.xyz); gl_Position=projectionMatrix*mv; }`,
+  fragmentShader:`uniform float op; varying float vY; varying vec3 vN, vV; void main(){ float e=pow(abs(dot(normalize(vN),normalize(vV))),1.6); float a=op*e*smoothstep(0.08,0.55,vY)*(1.0-0.45*vY); gl_FragColor=vec4(vec3(1.0,0.93,0.8)*a,1.0); }`});
+const spotDiscTex=txtCanvas(256,256,(c,W,H)=>{ const g=c.createRadialGradient(W/2,H/2,0,W/2,H/2,W/2); g.addColorStop(0,'rgba(255,244,225,0.85)'); g.addColorStop(0.55,'rgba(255,238,210,0.45)'); g.addColorStop(0.8,'rgba(255,230,200,0.12)'); g.addColorStop(1,'rgba(255,230,200,0)'); c.fillStyle=g; c.fillRect(0,0,W,H); });
+function spotVis(P){
+  if(SPOT.vis[P.id]) return SPOT.vis[P.id];
+  const cone=new THREE.Mesh(spotConeGeo,spotConeMat.clone()); cone.renderOrder=5; cone.frustumCulled=false;
+  const disc=new THREE.Mesh(new THREE.PlaneGeometry(2.3,2.3),new THREE.MeshBasicMaterial({map:spotDiscTex,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,opacity:0,fog:false})); disc.material.userData.spotFx=1;
+  disc.rotation.x=-Math.PI/2; disc.position.y=0.014; disc.renderOrder=4;
+  scene.add(cone); scene.add(disc); return (SPOT.vis[P.id]={cone,disc,a:0});
+}
+function updateSpot(seg,dt,now){
+  if(!SPOT.base){ SPOT.mirrorBase=ARENA.mirror&&ARENA.mirror.material.uniforms&&ARENA.mirror.material.uniforms.color?ARENA.mirror.material.uniforms.color.value.r:0.5; SPOT.base={h:hemi.intensity,s:sun.intensity,c:courtLight.intensity,f:fill.intensity};
+    SPOT.mats=[]; SPOT.basics=[]; scene.traverse(o=>{ const ms=o.material?(Array.isArray(o.material)?o.material:[o.material]):[]; ms.forEach(m=>{ if(m.isMeshStandardMaterial&&!m.userData.spotBase){ m.userData.spotBase=m.envMapIntensity; SPOT.mats.push(m); } if(m.isMeshBasicMaterial&&!m.userData.spotFx&&!m.userData.spotB){ m.userData.spotB=1; SPOT.basics.push([m,m.color.clone()]); } }); }); }
+  const k=now?1:1-Math.exp(-dt*5);
+  const on=SPOT.on && seg && seg.spot && seg.spot.size>0;
+  SPOT.dim+=((on?1:0)-SPOT.dim)*k;
+  const d=SPOT.dim, B0=SPOT.base;
+  hemi.intensity=B0.h*(1-0.93*d); sun.intensity=B0.s*(1-0.985*d); courtLight.intensity=B0.c*(1-0.985*d); fill.intensity=B0.f*(1-0.95*d);
+  SPOT.mats.forEach(m=>{ m.envMapIntensity=m.userData.spotBase*(1-0.975*d); });
+  SPOT.basics.forEach(([m,c])=>{ m.color.copy(c).multiplyScalar(1-0.8*d); });
+  if(ARENA.mirror) ARENA.mirror.material.uniforms&&ARENA.mirror.material.uniforms.color&&ARENA.mirror.material.uniforms.color.value.setScalar(SPOT.mirrorBase*(1-0.8*d));
+  const list=[];
+  Object.values(people).forEach(P=>{
+    const want=on && seg.spot.has(P.id) && !P.group.userData.hide ? 1 : 0;
+    const V=spotVis(P); V.a+=(want-V.a)*(now?1:1-Math.exp(-dt*(want?4.5:3)));
+    const x=P.st.x, z=P.st.z;
+    V.cone.position.set(x,0,z); V.cone.material.uniforms.op.value=0.24*V.a; V.cone.visible=V.a>0.01;
+    V.disc.position.x=x; V.disc.position.z=z; V.disc.material.opacity=0.75*V.a; V.disc.visible=V.a>0.01;
+    if(V.a>0.01) list.push([V.a,P]);
+  });
+  list.sort((a,b)=>b[0]-a[0]);
+  SPOT.lights.forEach((L,i)=>{ const it=list[i];
+    if(!it){ L.intensity=0; return; }
+    const [a,P]=it; L.intensity=3.6*a; L.position.set(P.st.x+1.2,15,P.st.z+2.2); L.target.position.set(P.st.x,0.8,P.st.z); });
+}
+
 let last=performance.now();
 function frame(now){
   const dt=Math.min(0.05,(now-last)/1000); last=now;
@@ -1592,9 +1760,14 @@ function step(dt,noRender){
   if(wasSnap){ const t0=Math.max(0,t-0.6); evaluate(t0,0); for(let x=t0+1/30;x<t;x+=1/30) evaluate(Math.min(x,TOTAL-1e-6),1/30); seg=evaluate(Math.min(t,TOTAL-1e-6),1/30); }
   else if(sdt>0) seg=evaluate(Math.min(t,TOTAL-1e-6),sdt);
   else seg=segAt(Math.min(t,TOTAL-1e-6));
-  snap=wasSnap; updateCamera(dt); snap=false;
+  updateSpot(seg,dt,wasSnap); snap=wasSnap; updateCamera(dt); snap=false;
   seek.value=Math.round(t/TOTAL*1000);
   $('#fi').textContent=`${seg.i+1} / ${SEGS.length}`;
+  // センターハングのビジョンがコートを隠すときは消す
+  if(ARENA.jb){ const bx=new THREE.Box3().setFromObject(ARENA.jb).expandByScalar(0.3), ray=new THREE.Ray(camera.position.clone(),new V3()); let hide=false;
+    const cz=MODE==='half'?-7:0, pts=[[0,cz],[-7.5,-14],[7.5,-14],[-7.5,MODE==='half'?0:14],[7.5,MODE==='half'?0:14],[0,MODE==='half'?-1:0]];
+    for(const [x,z] of pts){ ray.direction.set(x-camera.position.x,0.5-camera.position.y,z-camera.position.z).normalize(); if(ray.intersectsBox(bx)){ hide=true; break; } }
+    ARENA.jb.visible=!hide; }
   if(!noRender) renderer.render(scene,camera);
 }
 (async()=>{
@@ -1604,7 +1777,7 @@ function step(dt,noRender){
   await logoReady;
   try{ await loadModel(); await loadMocap(); }catch(e){ $('#title').firstChild.textContent='選手モデルを読み込めませんでした'; console.error(e); return; }
   setupMap(play.courtMode||'half');
-  buildSegments(frames);
+  PLAY_FRAMES=frames; buildSegments(frames);
   $('#title').firstChild.textContent=play.name||'無題のプレー'; $('#src').textContent=src+' から読み込み';
   scene.add(buildArena());
   const all={}; SEGS.forEach(s=>s.players.forEach(p=>{ all[String(p.id)]=p; }));
@@ -1614,7 +1787,7 @@ function step(dt,noRender){
   $('#ticks').innerHTML=SEGS.map(s=>`<i style="left:${(s.start/TOTAL*100).toFixed(2)}%"></i>`).join('');
   resize(); snap=true; requestAnimationFrame(frame);
   setTimeout(()=>setPlaying(true),500);
-  window.__diq3d={set playing(v){playing=v;}, toWorld, B, ANKH:()=>ANK_H, get t(){return t}, set t(v){t=v;snap=true;}, step, pause:()=>setPlaying(false), TOTAL:()=>TOTAL,
+  window.__diq3d={SPOT, scene, ARENA, render:()=>renderer.render(scene,camera), lights:()=>[hemi.intensity,sun.intensity,courtLight.intensity], set playing(v){playing=v;}, toWorld, B, ANKH:()=>ANK_H, get t(){return t}, set t(v){t=v;snap=true;}, step, pause:()=>setPlaying(false), TOTAL:()=>TOTAL,
     setCam:m=>document.querySelector(`#cams button[data-cam="${m}"]`).click(), orbit, people, ball, SEGS,
     only:(ids)=>{ Object.values(people).forEach(P=>{ P.group.userData.hide=!ids.includes(P.id); }); },
     focus:(id,r=3.2,az=0.6,pol=1.25,dy=0.9)=>{ const P=people[id]; orbit.tx=P.st.x; orbit.tz=P.st.z; orbit.ty=dy; orbit.r=r; orbit.az=P.st.yaw+az; orbit.pol=pol; },

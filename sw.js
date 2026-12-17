@@ -1,4 +1,4 @@
-const CACHE_NAME = 'draw-iq-v13';
+const CACHE_NAME = 'draw-iq-v14';
 const PRECACHE = [
   './',
   './index.html',
@@ -8,7 +8,9 @@ const PRECACHE = [
   './assets3d/player_region.png',
   './assets3d/player_detail.jpg',
   './assets3d/player_eye.jpg',
-  './assets3d/mocap.json'
+  './assets3d/mocap.json',
+  './assets3d/player_face.jpg',
+  './assets3d/player_faceaux.jpg'
 ];
 const CDN_PATTERNS = [
   'fonts.googleapis.com',
