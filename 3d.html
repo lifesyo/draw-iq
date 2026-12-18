@@ -143,6 +143,19 @@ async function loadPlay(){
   return {play:DEMO, src:'サンプルプレー'};
 }
 
+// Draw IQ のベンチ（コート下の控え席）の並び：x=30,80,…,230 / 310,…,510、y=コート高さ+55 / +85
+function isBenchSpot(p,courtH){ const xs=[30,80,130,180,230,310,360,410,460,510];
+  return [courtH+55,courtH+85].some(y=>Math.abs(p.y-y)<2.5) && xs.some(x=>Math.abs(p.x-x)<2.5); }
+// 保存されたコート種別が実際の配置と合わないときは、ベンチの並びから判断する
+function guessCourtMode(mode,frames){
+  const ps=frames.flatMap(f=>f.players||[]);
+  const nb=c=>ps.filter(p=>isBenchSpot(p,c)).length;
+  const half=nb(520), full=nb(960), maxY=Math.max(0,...ps.map(p=>p.y||0));
+  if(half>=2 && half>full) return 'half';
+  if(full>=2 && full>half) return 'full';
+  if(mode!=='full' && maxY>700) return 'full';
+  return mode==='full'?'full':'half';
+}
 // =====================================================================
 //  座標変換：Draw IQ の2D座標 → FIBA規格コート（m）
 //  コート中心を原点、x=横(±7.5m)、z=縦(±14m)。上側ゴールが z<0。
@@ -251,7 +264,7 @@ function buildSegments(frames){
         const tw=M2W(toP.x,toP.y);
         m={kind:'lerp', path:makePath([sw,tw]), lenM:Math.hypot(tw.x-sw.x,tw.z-sw.z)};
       }
-      m.bench = p.y>COURT_H+8 && toP.y>COURT_H+8;
+      m.bench = (p.y>COURT_H+8 || isBenchSpot(p,COURT_H)) && (toP.y>COURT_H+8 || isBenchSpot(toP,COURT_H));
       m.type=p.type; m.num=p.num;
       moves[id]=m;
     });
@@ -1776,11 +1789,13 @@ function step(dt,noRender){
   if(!frames.length){ play=DEMO; frames=DEMO.frames; }
   await logoReady;
   try{ await loadModel(); await loadMocap(); }catch(e){ $('#title').firstChild.textContent='選手モデルを読み込めませんでした'; console.error(e); return; }
-  setupMap(play.courtMode||'half');
+  setupMap(guessCourtMode(play.courtMode,frames));
   PLAY_FRAMES=frames; buildSegments(frames);
   $('#title').firstChild.textContent=play.name||'無題のプレー'; $('#src').textContent=src+' から読み込み';
   scene.add(buildArena());
-  const all={}; SEGS.forEach(s=>s.players.forEach(p=>{ all[String(p.id)]=p; }));
+  // コートに一度も出てこない選手（ベンチに置いたままの選手）は作らない
+  const onCourt=new Set(); SEGS.forEach(s=>Object.entries(s.moves).forEach(([id,m])=>{ if(!m.bench) onCourt.add(id); }));
+  const all={}; SEGS.forEach(s=>s.players.forEach(p=>{ if(onCourt.has(String(p.id))) all[String(p.id)]=p; }));
   Object.values(all).forEach((p,i)=>{ const P=makePerson(String(p.id),p.type,p.num??'',i); people[P.id]=P; scene.add(P.group); });
   povId=SEGS[0].holder0||Object.keys(people)[0];
   buildPovChips(); resetOrbit();

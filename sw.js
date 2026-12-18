@@ -1,4 +1,4 @@
-const CACHE_NAME = 'draw-iq-v14';
+const CACHE_NAME = 'draw-iq-v15';
 const PRECACHE = [
   './',
   './index.html',
