@@ -350,7 +350,10 @@ function segAt(t){ let s=SEGS[0]; for(const g of SEGS){ if(t>=g.start) s=g; } re
 // =====================================================================
 const stage=$('#stage');
 const renderer=new THREE.WebGLRenderer({antialias:true});
-renderer.setPixelRatio(Math.min(devicePixelRatio||1, innerWidth<900?1.5:2));
+// 画質：端末の性能に合わせて解像度を自動調整（なめらかさを優先しつつ、余裕があれば高精細に）
+const QUAL={max:Math.min(devicePixelRatio||1,innerWidth<900?2.6:2), min:1, ft:16.7, cool:2, ceil:9};
+QUAL.pr=Math.min(QUAL.max,2);
+renderer.setPixelRatio(QUAL.pr);
 renderer.shadowMap.enabled=true; renderer.shadowMap.type=THREE.PCFSoftShadowMap;
 renderer.outputEncoding=THREE.sRGBEncoding;
 renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.05;
@@ -362,7 +365,7 @@ const camera=new THREE.PerspectiveCamera(50,1,0.05,300);
 // 会場照明：アリーナは暗く、コートだけを強いライトで照らす
 const hemi=new THREE.HemisphereLight(0xdfe6ff,0x1a1208,0.42); scene.add(hemi);
 const sun=new THREE.DirectionalLight(0xffffff,0.7);
-sun.position.set(-6,24,8); sun.castShadow=true; sun.shadow.mapSize.set(innerWidth<900?1024:2048,innerWidth<900?1024:2048); sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.02;
+sun.position.set(-6,24,8); sun.castShadow=true; sun.shadow.mapSize.set(2048,2048); sun.shadow.bias=-0.0004; sun.shadow.normalBias=0.02;
 Object.assign(sun.shadow.camera,{left:-17,right:17,top:20,bottom:-20,near:2,far:60});
 scene.add(sun); scene.add(sun.target);
 const courtLight=new THREE.SpotLight(0xfff3e2,0.95,0,0.62,0.6,1); courtLight.position.set(0,32,0); courtLight.target.position.set(0,0,0); scene.add(courtLight); scene.add(courtLight.target);
@@ -460,7 +463,7 @@ function buildArena(){
   ARENA.floorMat=floorMat;
   if(THREE.Reflector){
     try{
-      const pr=Math.min(devicePixelRatio||1,1.5), k=innerWidth<900?0.35:0.5;
+      const pr=Math.min(devicePixelRatio||1,2), k=innerWidth<900?0.42:0.55;
       const mirror=new THREE.Reflector(new THREE.PlaneGeometry(W,L),{textureWidth:Math.round(innerWidth*pr*k),textureHeight:Math.round(innerHeight*pr*k),color:0x50555e,clipBias:0.003});
       mirror.rotation.x=-Math.PI/2; mirror.position.y=-0.004; g.add(mirror); ARENA.mirror=mirror;
       floorMat.transparent=true; floorMat.opacity=0.9;
@@ -669,7 +672,7 @@ async function loadModel(){
   MODEL.hair.setAttribute('hdat',new THREE.BufferAttribute(A('hdat'),4)); MODEL.lash=mk('lpos','lnor','luv','lsi','lsw','lidx');
   const tl=new THREE.TextureLoader(), ld=u=>new Promise((res,rej)=>tl.load(ASSET+u,res,undefined,rej));
   [MODEL.region,MODEL.detail,MODEL.eye,MODEL.face,MODEL.faceAux]=await Promise.all([ld('player_region.png'),ld('player_detail.jpg'),ld('player_eye.jpg'),ld('player_face.jpg'),ld('player_faceaux.jpg')]);
-  MODEL.face.encoding=THREE.sRGBEncoding; [MODEL.face,MODEL.faceAux].forEach(x=>{ x.anisotropy=4; });
+  MODEL.face.encoding=THREE.sRGBEncoding; [MODEL.face,MODEL.faceAux,MODEL.eye].forEach(x=>{ x.anisotropy=renderer.capabilities.getMaxAnisotropy(); });
   MODEL.region.magFilter=MODEL.region.minFilter=THREE.NearestFilter; MODEL.region.generateMipmaps=false;
   MODEL.detail.wrapS=MODEL.detail.wrapT=THREE.RepeatWrapping;
   MODEL.eye.encoding=THREE.sRGBEncoding;
@@ -864,10 +867,13 @@ async function loadMocap(){
   Object.values(MOC).forEach(c=>{ c.ayMin=Math.min(...c.frames.map(f=>Math.min(f.ayL,f.ayR))); });
 }
 const VKEYS=['pu','pl','cu','cl','hd','aL','aR','kL','kR','fL','fR','wL','wR','eL','eR','hL','hR'], SKEYS=['hy','hx','hz','ayL','ayR'];
+// なめらかな曲線（Catmull-Rom）でコマの間をつなぐ
+const cr=(p0,p1,p2,p3,w)=>{ const w2=w*w, w3=w2*w; return 0.5*((2*p1)+(-p0+p2)*w+(2*p0-5*p1+4*p2-p3)*w2+(-p0+3*p1-3*p2+p3)*w3); };
 function sampleClip(c,ph){
   const n=c.frames.length, x=((ph%1)+1)%1*n, i0=Math.floor(x)%n, i1=(i0+1)%n, w=x-Math.floor(x), A=c.frames[i0], Bf=c.frames[i1], o={};
-  SKEYS.forEach(k=>o[k]=A[k]*(1-w)+Bf[k]*w-(k==='ayL'||k==='ayR'?c.ayMin:0));
-  VKEYS.forEach(k=>o[k]=[0,1,2].map(j=>A[k][j]*(1-w)+Bf[k][j]*w));
+  const Z=c.frames[(i0-1+n)%n], C=c.frames[(i1+1)%n];
+  SKEYS.forEach(k=>o[k]=cr(Z[k],A[k],Bf[k],C[k],w)-(k==='ayL'||k==='ayR'?c.ayMin:0));
+  VKEYS.forEach(k=>o[k]=[0,1,2].map(j=>cr(Z[k][j],A[k][j],Bf[k][j],C[k][j],w)));
   o.cL=w<0.5?A.cL:Bf.cL; o.cR=w<0.5?A.cR:Bf.cR; return o;
 }
 function blendRecs(list){
@@ -1692,7 +1698,7 @@ $('#rec').onclick=()=>{
   if(!window.MediaRecorder||!cv.captureStream){ toast('この端末のブラウザは録画に対応していません'); return; }
   const types=['video/mp4;codecs=avc1','video/mp4','video/webm;codecs=vp9','video/webm'];
   const mime=types.find(m=>MediaRecorder.isTypeSupported(m))||'';
-  try{ rec=new MediaRecorder(cv.captureStream(30), mime?{mimeType:mime,videoBitsPerSecond:8e6}:undefined); }catch(e){ toast('録画を開始できませんでした'); rec=null; return; }
+  try{ rec=new MediaRecorder(cv.captureStream(60), mime?{mimeType:mime,videoBitsPerSecond:12e6}:undefined); }catch(e){ toast('録画を開始できませんでした'); rec=null; return; }
   chunks=[]; rec.ondataavailable=e=>{ if(e.data.size) chunks.push(e.data); };
   rec.onstop=()=>{
     const type=rec.mimeType||mime||'video/webm', ext=type.includes('mp4')?'mp4':'webm';
@@ -1712,7 +1718,7 @@ $('#rec').onclick=()=>{
 // =====================================================================
 //  ループ・起動
 // =====================================================================
-function resize(){ renderer.setSize(innerWidth,innerHeight,false); camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); }
+function resize(){ renderer.setPixelRatio(QUAL.pr); renderer.setSize(innerWidth,innerHeight,false); camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize',resize);
 addEventListener('resize',()=>{ if(camMode==='orbit'&&!orbit.moved&&Object.keys(people).length) resetOrbit(); });
 // =====================================================================
@@ -1761,16 +1767,31 @@ function updateSpot(seg,dt,now){
 }
 
 let last=performance.now();
+let dtS=1/60;
 function frame(now){
-  const dt=Math.min(0.05,(now-last)/1000); last=now;
-  step(dt);
+  const raw=Math.min(0.1,(now-last)/1000); last=now;
+  // 画面の更新間隔のゆらぎをならして、動きのカクつきを減らす
+  dtS = Math.abs(raw-dtS)>0.03 ? raw : dtS*0.8+raw*0.2;
+  step(Math.min(0.05,dtS));
   requestAnimationFrame(frame);
 }
-let perfAcc=0, perfN=0;
+// 1フレームにかかる時間を見て、重ければ解像度→床の映り込み→さらに解像度の順で軽くする。余裕があれば少しずつ上げる
+function governQuality(dt){
+  QUAL.ft=QUAL.ft*0.93+dt*1000*0.07; QUAL.cool-=dt; if(QUAL.cool>0||document.hidden) return;
+  const apply=()=>{ renderer.setPixelRatio(QUAL.pr); renderer.setSize(innerWidth,innerHeight,false); };
+  if(QUAL.ft>21.5){
+    if(QUAL.pr>1.75){ QUAL.ceil=QUAL.pr-0.25; QUAL.pr=Math.max(1.75,QUAL.pr-0.35); apply(); }
+    else if(ARENA.mirror&&ARENA.mirror.visible){ ARENA.mirror.visible=false; ARENA.floorMat.transparent=false; ARENA.floorMat.opacity=1; ARENA.floorMat.needsUpdate=true; }
+    else if(QUAL.pr>QUAL.min){ QUAL.ceil=QUAL.pr-0.25; QUAL.pr=Math.max(QUAL.min,QUAL.pr-0.25); apply(); }
+    QUAL.cool=1.2; QUAL.ft=16.7;
+  } else if(QUAL.ft<12.5 && QUAL.pr<Math.min(QUAL.max,QUAL.ceil)){
+    QUAL.pr=Math.min(QUAL.max,QUAL.ceil,QUAL.pr+0.2); apply(); QUAL.cool=2.5;
+  }
+}
 function step(dt,noRender){
   ARENA.ribbons.forEach(tx=>{ tx.offset.x=(tx.offset.x+dt*0.035)%1; });
   // 重い端末では床の映り込みを自動でオフ
-  if(!noRender && ARENA.mirror && ARENA.mirror.visible && dt>0){ perfAcc+=dt; perfN++; if(perfN>=90){ if(perfAcc/perfN>0.042){ ARENA.mirror.visible=false; ARENA.floorMat.transparent=false; ARENA.floorMat.opacity=1; ARENA.floorMat.needsUpdate=true; } perfAcc=0; perfN=0; } }
+  if(!noRender && dt>0) governQuality(dt);
   if(playing){ t+=dt*speed; if(t>=TOTAL){ t=TOTAL; setPlaying(false); if(rec) setTimeout(()=>rec&&rec.stop(),300); } }
   const wasSnap=snap;
   const sdt = playing ? dt*speed : (wasSnap?0:0);
