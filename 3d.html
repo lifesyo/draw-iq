@@ -226,7 +226,7 @@ const moveDur=(lenM,v)=> lenM<0.05 ? 0 : 0.45 + lenM/v;
 const HOLD=0.2;
 let SEGS=[], TOTAL=0, PLAY_FRAMES=null;
 // スポットライト演出：動く選手に光を当ててから動かす
-const SPOT={on:true, LEAD:0.75, dim:0, lights:[], vis:{}, mats:null, base:null};
+const SPOT={on:true, LEAD:2.0, dim:0, lights:[], vis:{}, mats:null, base:null};
 try{ const v=localStorage.getItem('diq3d_spot'); if(v!=null) SPOT.on=(v==='1'); }catch(e){}
 
 function posAtMove(m,tau){
@@ -316,7 +316,7 @@ function buildSegments(frames){
       }
     });
     // スポットライトが点いてから動き出す（全員の動き・パス等を少し遅らせる）
-    const LEAD = SPOT.on ? SPOT.LEAD : 0;
+    const LEAD = SPOT.on ? SPOT.LEAD : 0;   // スポットを当てて止まっている時間
     if(LEAD){ arr.forEach(m=>{ if(m.t0!=null){ m.t0+=LEAD; m.t1+=LEAD; } }); acts.forEach(a=>['t0','t1','release','arrive','transfer'].forEach(k=>{ if(a[k]!=null) a[k]+=LEAD; })); }
     const lastAct=acts.length?acts[acts.length-1].t1:0;
     const dur=Math.max(L_end+LEAD, lastAct, 0.6)+HOLD;
@@ -384,7 +384,7 @@ const LOGO=new Image(); LOGO.src='draw-iq-logo.png';
 const logoReady=new Promise(res=>{ LOGO.onload=()=>res(true); LOGO.onerror=()=>res(false); setTimeout(()=>res(false),4000); });
 const logoOK=()=>LOGO.complete&&LOGO.naturalWidth>0;
 function drawLogo(c,x,y,size,rot=0){ if(!logoOK()) return false; c.save(); c.translate(x,y); c.rotate(rot); c.drawImage(LOGO,-size/2,-size/2,size,size); c.restore(); return true; }
-const ARENA_COL={paint:'#13306e', apron:'#0b1733', accent:'#e8b230', led:'#1e66ff'};
+const ARENA_COL={paint:'#13306e', apron:'#05070c', accent:'#e8b230', led:'#1e66ff'};
 function txtCanvas(w,h,draw){ const c=document.createElement('canvas'); c.width=w; c.height=h; draw(c.getContext('2d'),w,h); const t=new THREE.CanvasTexture(c); t.encoding=THREE.sRGBEncoding; t.anisotropy=4; return t; }
 
 // ---------- 床（メープル＋FIBAライン＋ロゴ） ----------
@@ -393,9 +393,9 @@ function courtTexture(){
   const cv=document.createElement('canvas'); cv.width=W*S; cv.height=L*S;
   const c=cv.getContext('2d');
   const X=x=>(x+W/2)*S, Z=z=>(z+L/2)*S;
-  // メープルの床板（幅57mm）＋木目
-  for(let x=-W/2;x<W/2;x+=0.057){ let z=-L/2-((x*137)%1.9); while(z<L/2){ const len=1.2+(((x*31+z*7)%1)+1)%1*2.2; const l=60+(((x*53+z*17)%9+9)%9)*0.8; c.fillStyle=`hsl(32,${52+((x*7)%6)}%,${l}%)`; c.fillRect(X(x),Z(z),0.057*S+0.6,len*S); c.fillStyle='rgba(120,75,30,.22)'; c.fillRect(X(x),Z(z),0.057*S,1.2); z+=len; } }
-  for(let i=0;i<9000;i++){ c.fillStyle=`rgba(140,90,40,${Math.random()*0.05})`; c.fillRect(Math.random()*cv.width,Math.random()*cv.height,1.5,8+Math.random()*30); }
+  // 黒く塗装した床板（幅57mm）＋うっすら見える木目
+  for(let x=-W/2;x<W/2;x+=0.057){ let z=-L/2-((x*137)%1.9); while(z<L/2){ const len=1.2+(((x*31+z*7)%1)+1)%1*2.2; const l=8.5+(((x*53+z*17)%9+9)%9)*0.35; c.fillStyle=`hsl(24,${10+((x*7)%4)}%,${l}%)`; c.fillRect(X(x),Z(z),0.057*S+0.6,len*S); c.fillStyle='rgba(0,0,0,.45)'; c.fillRect(X(x),Z(z),0.057*S,1.2); z+=len; } }
+  for(let i=0;i<9000;i++){ c.fillStyle=`rgba(150,120,95,${Math.random()*0.05})`; c.fillRect(Math.random()*cv.width,Math.random()*cv.height,1.5,8+Math.random()*30); }
   // 3Pラインの内側は少し濃いステイン（NBAコート風）
   // 境界エリア（2m）：濃紺に塗装
   c.fillStyle=ARENA_COL.apron;
@@ -455,7 +455,7 @@ function buildArena(){
   const g=new THREE.Group();
   const W=19, L=32;
   // --- 床（光沢＋映り込み） ---
-  const floorMat=new THREE.MeshStandardMaterial({map:courtTexture(),roughness:0.3,metalness:0});
+  const floorMat=new THREE.MeshStandardMaterial({map:courtTexture(),roughness:0.4,metalness:0,envMapIntensity:0.5});
   const floor=new THREE.Mesh(new THREE.PlaneGeometry(W,L),floorMat); floor.rotation.x=-Math.PI/2; floor.receiveShadow=true; g.add(floor);
   ARENA.floorMat=floorMat;
   if(THREE.Reflector){
@@ -545,7 +545,7 @@ function buildArena(){
   lamps.count=li; g.add(lamps);
   const truss=new THREE.MeshLambertMaterial({color:0x0b0d14});
   for(const x of [-9,-3,3,9]){ const b=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.5,36),truss); b.position.set(x,27.4,0); g.add(b); }
-  const beamM=new THREE.MeshBasicMaterial({color:0xfff0d0,transparent:true,opacity:0.022,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
+  const beamM=new THREE.MeshBasicMaterial({color:0xfff0d0,transparent:true,opacity:0.008,blending:THREE.AdditiveBlending,depthWrite:false,side:THREE.DoubleSide});
   [[-9,-10],[9,-10],[-9,10],[9,10],[-3,-14],[3,-14],[-3,14],[3,14]].forEach(([x,z])=>{
     const tgt=new V3(x*0.25,0,z*0.55), src=new V3(x,27,z), dir=tgt.clone().sub(src), h=dir.length();
     const cone=new THREE.Mesh(new THREE.CylinderGeometry(0.25,3.2,h,24,1,true),beamM);
@@ -1697,7 +1697,12 @@ $('#rec').onclick=()=>{
   rec.onstop=()=>{
     const type=rec.mimeType||mime||'video/webm', ext=type.includes('mp4')?'mp4':'webm';
     const url=URL.createObjectURL(new Blob(chunks,{type})); const name=((play.name||'play')+'_3D.'+ext).replace(/[^\w぀-ヿ一-龯.-]/g,'_');
-    toast(`録画できました <a href="${url}" download="${name}">保存する</a>`,0);
+    const file=new File(chunks,name,{type});
+    // iPhone/iPad は共有シートから「ビデオを保存」で写真に保存できる。使えない端末はダウンロード
+    const canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));
+    toast(`録画できました ${canShare?'<a href="#" id="recShare">写真に保存・共有</a>　':''}<a href="${url}" download="${name}">ファイルに保存</a>　<a href="#" onclick="this.parentNode.style.display='none';return false">閉じる</a>`,0);
+    const sb=document.getElementById('recShare');
+    if(sb) sb.onclick=ev=>{ ev.preventDefault(); navigator.share({files:[file],title:play.name||'Draw IQ 3D'}).catch(()=>{}); };
     rec=null; $('#rec').classList.remove('on'); $('#rec').textContent='🎬 録画';
   };
   t=0; snap=true; setPlaying(true); rec.start(); $('#rec').classList.add('on'); $('#rec').textContent='■ 停止';

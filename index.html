@@ -34,7 +34,7 @@
 if('serviceWorker' in navigator){
   // SW本体をBlobで生成・登録
   const swCode = `
-    const CACHE_NAME = 'draw-iq-v16';
+    const CACHE_NAME = 'draw-iq-v18';
     const PRECACHE = [
       './',
       './index.html',
@@ -1162,7 +1162,7 @@ function open3DViewer(){
     ov.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0e1116;display:none';
     document.body.appendChild(ov);
   }
-  ov.innerHTML = '<iframe src="3d.html?src=local&t=' + Date.now() + '" style="border:0;width:100%;height:100%;display:block" allow="fullscreen"></iframe>';
+  ov.innerHTML = '<iframe src="3d.html?src=local&t=' + Date.now() + '" style="border:0;width:100%;height:100%;display:block" allow="fullscreen; web-share"></iframe>';
   ov.style.display = 'block';
 }
 function close3DViewer(){
