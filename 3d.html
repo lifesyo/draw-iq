@@ -1732,8 +1732,9 @@ function updateSpot(seg,dt,now){
   if(!SPOT.base){ SPOT.mirrorBase=ARENA.mirror&&ARENA.mirror.material.uniforms&&ARENA.mirror.material.uniforms.color?ARENA.mirror.material.uniforms.color.value.r:0.5; SPOT.base={h:hemi.intensity,s:sun.intensity,c:courtLight.intensity,f:fill.intensity};
     SPOT.mats=[]; SPOT.basics=[]; scene.traverse(o=>{ const ms=o.material?(Array.isArray(o.material)?o.material:[o.material]):[]; ms.forEach(m=>{ if(m.isMeshStandardMaterial&&!m.userData.spotBase){ m.userData.spotBase=m.envMapIntensity; SPOT.mats.push(m); } if(m.isMeshBasicMaterial&&!m.userData.spotFx&&!m.userData.spotB){ m.userData.spotB=1; SPOT.basics.push([m,m.color.clone()]); } }); }); }
   const k=now?1:1-Math.exp(-dt*5);
-  const on=SPOT.on && seg && seg.spot && seg.spot.size>0;
-  SPOT.dim+=((on?1:0)-SPOT.dim)*k;
+  // 暗転＋スポットは「動き出す前」だけ。動き始めたら普段の明るさに戻す
+  const on=SPOT.on && seg && seg.spot && seg.spot.size>0 && (t-seg.start)<SPOT.LEAD-0.05;
+  SPOT.dim+=((on?1:0)-SPOT.dim)*(now?1:1-Math.exp(-dt*(on?5:4)));
   const d=SPOT.dim, B0=SPOT.base;
   hemi.intensity=B0.h*(1-0.93*d); sun.intensity=B0.s*(1-0.985*d); courtLight.intensity=B0.c*(1-0.985*d); fill.intensity=B0.f*(1-0.95*d);
   SPOT.mats.forEach(m=>{ m.envMapIntensity=m.userData.spotBase*(1-0.975*d); });
