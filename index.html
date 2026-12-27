@@ -34,7 +34,7 @@
 if('serviceWorker' in navigator){
   // SW本体をBlobで生成・登録
   const swCode = `
-    const CACHE_NAME = 'draw-iq-v19';
+    const CACHE_NAME = 'draw-iq-v20';
     const PRECACHE = [
       './',
       './index.html',
@@ -355,7 +355,7 @@ if (FIREBASE_CONFIG) {
 *{box-sizing:border-box;margin:0;padding:0;}
 html,body{height:100%;}
 body{font-family:'Noto Sans JP',sans-serif;background:var(--bg);color:var(--text);
-  display:flex;flex-direction:column;height:100vh;-webkit-text-size-adjust:100%;
+  display:flex;flex-direction:column;height:100vh;height:100dvh;-webkit-text-size-adjust:100%;
   -webkit-user-select:none;user-select:none;-webkit-touch-callout:none;}
 input,textarea,select{-webkit-user-select:text;user-select:text;}
 
@@ -613,8 +613,24 @@ input,textarea,select{-webkit-user-select:text;user-select:text;}
 .mda{display:flex;gap:10px;margin-top:14px;justify-content:flex-end;}
 @keyframes fi{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 
+/* ===== スマホ（縦）：ヘッダーと下のバーを画面内に収め、コートを大きく ===== */
 @media(max-width:600px){
-  #hdr{gap:5px;padding:0 7px;}
+  #hdr{gap:5px;padding:0 7px;padding-top:env(safe-area-inset-top);height:calc(46px + env(safe-area-inset-top));}
+  #hdr .hl{display:none;}
+  #hdr .hbtn{width:34px;height:34px;font-size:16px;}
+  #bar{flex-wrap:wrap;row-gap:6px;justify-content:center;padding:5px 6px;padding-bottom:max(6px,env(safe-area-inset-bottom));}
+  #bar .fs{order:-1;flex:1 0 100%;min-height:0;}
+  #bar .fs:empty{display:none;}
+  #bar .btn{min-height:38px;padding:6px 9px;font-size:12px;}
+  #bar .fi{min-width:30px;text-align:center;}
+  #sb-wrap.closed{width:42px;}
+  #mini-toolbar{width:42px;min-width:42px;}
+  /* サイドバーはコートを縮めずに上へ重ねて出す（コート部分をタップで閉じる） */
+  #sb-wrap.open{width:42px;z-index:60;}
+  #sb-wrap.open #sb{position:absolute;left:0;top:0;bottom:0;z-index:61;box-shadow:6px 0 18px rgba(0,0,0,.55);}
+  #sb-wrap.open .sb-tab{right:auto;left:196px;z-index:62;}
+  #frame-memo-bar{padding:3px 6px !important;}
+  #frame-memo-input{min-height:30px;height:30px;font-size:12px !important;padding:5px 8px !important;}
   #hdr h1{font-size:13px;letter-spacing:1px;}
   .court-tog button{padding:6px 9px;font-size:11px;}
   .h-new{padding:6px 9px;font-size:11px;}
@@ -627,6 +643,25 @@ input,textarea,select{-webkit-user-select:text;user-select:text;}
   /* ログイン済みならラベル非表示・アバターのみ */
   .btn-auth.signed-in #auth-label{display:none;}
   .btn-auth.signed-in #auth-avatar{display:block !important;}
+}
+@media(max-width:420px){
+  #plan-badge{display:none;}
+  .btn-auth{padding:4px 7px;min-height:32px;}
+  .btn-auth:not(.signed-in) #auth-label{font-size:10px;}
+  #bar .btn{padding:6px 8px;}
+  .bar-tab-btn{padding:8px 9px;}
+}
+/* ===== スマホ（横）：高さが足りないのでヘッダーとバーを薄く ===== */
+@media(max-height:500px) and (orientation:landscape){
+  #hdr{height:40px;padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right));}
+  #hdr h1{font-size:14px;}
+  #hdr .hbtn{width:32px;height:32px;}
+  .h-new{padding:5px 9px;}
+  #bar{padding:4px 8px;padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right));padding-bottom:max(4px,env(safe-area-inset-bottom));}
+  #bar .btn{min-height:32px;padding:4px 9px;}
+  .ft{height:30px;width:42px;}
+  #sb-wrap{padding-left:env(safe-area-inset-left);}
+  #frame-memo-bar{display:none !important;}   /* 横向きはコートを優先（メモは縦向きで編集） */
 }
 .plan-badge{font-size:9px;font-weight:800;padding:2px 7px;border-radius:6px;letter-spacing:0.5px;user-select:none;}
 .plan-badge.free{background:rgba(255,255,255,0.15);color:var(--text-dim);}
@@ -659,8 +694,8 @@ input,textarea,select{-webkit-user-select:text;user-select:text;}
   <button id="btn-full" onclick="setCourt('full')">フル</button>
 </div>
   <button class="hbtn" onclick="undo()" title="元に戻す (⌘Z)">↩</button>
-  <button class="h-new" onclick="newPlay()">＋ 新規</button>
-  <button class="h-new" style="background:#fff;color:var(--accent);border-color:#fff;font-weight:800" onclick="openInlineSaveHeader()">💾 保存</button>
+  <button class="h-new" onclick="newPlay()">＋<span class="hl"> 新規</span></button>
+  <button class="h-new" style="background:#fff;color:var(--accent);border-color:#fff;font-weight:800" onclick="openInlineSaveHeader()">💾<span class="hl"> 保存</span></button>
   <span id="plan-badge" class="plan-badge free" onclick="isPro() ? openCustomerPortal() : showUpgradeModal()" style="cursor:pointer">FREE</span>
   <button id="btn-auth" class="btn-auth" onclick="handleAuth()" title="Googleログイン">
     <span id="auth-avatar" style="display:none;width:22px;height:22px;border-radius:50%;overflow:hidden;flex-shrink:0">
@@ -771,7 +806,7 @@ input,textarea,select{-webkit-user-select:text;user-select:text;}
 
 <!-- Bottom bar -->
 <div id="bar">
-  <button class="btn success" onclick="addFrame()">📸 追加</button>
+  <button class="btn success" id="btn-addf" onclick="addFrame()">📸<span class="hl"> 追加</span></button>
   <button class="btn" style="background:#7b1fa2;color:#fff;border-color:#7b1fa2" onclick="showVideoExportModal()">🎬</button>
   <button class="btn" style="background:#d84315;color:#fff;border-color:#d84315" onclick="showPDFChoiceModal()">📄</button>
   <button class="btn" style="background:#0f766e;color:#fff;border-color:#0f766e;font-weight:800" onclick="open3DViewer()" title="3Dで見る">3D</button>
@@ -1625,6 +1660,10 @@ function toggleSB() {
   document.getElementById('sb-tab').textContent = sbOpen ? '◀' : '▶';
   setTimeout(resize, 260);
 }
+// スマホ：サイドバーを開いているときにコートをタップしたら、描画せずにサイドバーを閉じる
+document.addEventListener('DOMContentLoaded',()=>{ const cw=document.getElementById('cw'); if(!cw) return;
+  const closeIfOpen=e=>{ if(window.innerWidth<600 && sbOpen){ e.stopPropagation(); e.preventDefault(); toggleSB(); } };
+  ['pointerdown','touchstart','mousedown'].forEach(ev=>cw.addEventListener(ev,closeIfOpen,{capture:true,passive:false})); });
 
 
 function closePlaysScreen(){
@@ -1708,6 +1747,8 @@ function resize() {
   render();
 }
 window.addEventListener('resize', resize);
+// サイドバーの開閉アニメーションやバーの折り返しでコート枠の大きさが変わったら描き直す
+if(window.ResizeObserver){ let _rsT=0; new ResizeObserver(()=>{ cancelAnimationFrame(_rsT); _rsT=requestAnimationFrame(resize); }).observe(document.getElementById('cw')); }
 
 function setCourt(mode) {
   courtMode = mode;
@@ -6417,7 +6458,8 @@ let _embedMode = false;
     _tryLoadEmbed();
   }
 })();
-if(window.innerWidth<600){
+// スマホ（縦・横とも）はサイドバーを閉じてコートを広く使う
+if(window.innerWidth<600 || (window.innerHeight<500 && window.matchMedia('(pointer:coarse)').matches)){
   sbOpen=false;
   document.getElementById('sb-wrap').classList.replace('open','closed');
   document.getElementById('sb-tab').textContent='▶';
