@@ -1392,6 +1392,7 @@ window.onFbAuthChange = async function(user){
     await syncFromCloud();
     // サブスク確認（オフラインならlocalStorageから復元）
     await checkSubscription();
+    if(window._lpAfterAuth) window._lpAfterAuth();
     if(navigator.onLine){
       // Checkout成功直後: Webhookが未処理の場合リトライ
       if(_checkoutSuccess && userPlan !== 'pro'){
@@ -1446,6 +1447,8 @@ async function handleAuth(){
       await window._fbSignOut();
     }
   } else {
+    // Threads / Instagram などのアプリ内ブラウザでは Google がログインを拒否するため、先に案内を出す
+    if(window.diqInApp && window.diqInApp()){ window.showLpWelcome && window.showLpWelcome(true); return; }
     try{ await window._fbSignIn(); }
     catch(e){ if(e.code!=='auth/popup-closed-by-user') alert('ログインエラー: '+e.message); }
   }
@@ -6584,6 +6587,122 @@ function showLegalModal(){ var m=document.getElementById('legal-modal'); if(m) m
 function closeLegalModal(){ var m=document.getElementById('legal-modal'); if(m) m.style.display='none'; }
 function showPrivacyModal(){ var m=document.getElementById('privacy-modal'); if(m) m.style.display='flex'; }
 function closePrivacyModal(){ var m=document.getElementById('privacy-modal'); if(m) m.style.display='none'; }
+</script>
+<!-- ── LPから来た人向けのはじめかた画面（?from=lp） ── -->
+<style>
+#lpw{position:fixed;inset:0;z-index:10000;display:none;align-items:center;justify-content:center;padding:18px;background:rgba(5,7,9,.86);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Kaku Gothic ProN","Noto Sans JP",sans-serif}
+#lpw.on{display:flex}
+#lpw .bx{position:relative;width:100%;max-width:420px;max-height:92vh;overflow:auto;background:#0f1114;color:#f4f5f6;border:1px solid #2ee06e55;border-radius:22px;padding:30px 24px 22px;box-shadow:0 30px 90px -20px #000,0 0 80px -30px #2ee06e}
+#lpw .x{position:absolute;top:10px;right:12px;width:40px;height:40px;border:0;background:none;color:#8b929b;font-size:22px;cursor:pointer}
+#lpw .k{font-size:12px;font-weight:700;color:#2ee06e;margin-bottom:8px}
+#lpw h2{margin:0 0 10px;font-size:24px;line-height:1.35;font-weight:900}
+#lpw p{margin:0 0 16px;font-size:14px;line-height:1.75;color:#a3a9b1}
+#lpw ul{list-style:none;margin:0 0 18px;padding:14px 16px;border-radius:14px;background:#16191d;display:grid;gap:8px;font-size:14px}
+#lpw ul li::before{content:"✓";color:#2ee06e;font-weight:900;margin-right:8px}
+#lpw .pr{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin:0 0 16px;font-size:14px;color:#a3a9b1}
+#lpw .pr b{font-size:26px;color:#f4f5f6}
+#lpw .pr span.t{background:#2ee06e22;color:#2ee06e;font-weight:700;border-radius:6px;padding:2px 9px}
+#lpw .go{display:flex;align-items:center;justify-content:center;gap:10px;width:100%;min-height:54px;border:0;border-radius:999px;background:#2ee06e;color:#04130a;font-size:16px;font-weight:800;cursor:pointer;font-family:inherit}
+#lpw .go svg{width:20px;height:20px;background:#fff;border-radius:50%;padding:2px}
+#lpw .go[disabled]{opacity:.6}
+#lpw .sub2{display:flex;gap:10px;margin-top:10px}
+#lpw .sub2 button{flex:1;min-height:48px;border-radius:14px;border:1px solid #3a3f46;background:#16191d;color:#f4f5f6;font-family:inherit;font-size:13px;cursor:pointer;line-height:1.35}
+#lpw .sub2 button b{display:block;font-size:17px}
+#lpw .sm{margin:12px 0 0;font-size:12px;line-height:1.7;color:#6b727c}
+#lpw .skip{display:block;margin:14px auto 0;background:none;border:0;color:#a3a9b1;font-size:13px;text-decoration:underline;cursor:pointer;font-family:inherit;min-height:40px}
+#lpw ol{margin:0 0 16px;padding-left:20px;font-size:14px;line-height:1.8;color:#f4f5f6}
+#lpw .url{display:flex;gap:8px;margin-bottom:8px}
+#lpw .url input{flex:1;min-width:0;font-size:16px;padding:10px 12px;border-radius:10px;border:1px solid #3a3f46;background:#16191d;color:#f4f5f6}
+#lpw .url button{border:0;border-radius:10px;padding:0 14px;background:#2ee06e;color:#04130a;font-weight:800;cursor:pointer}
+</style>
+<div id="lpw" role="dialog" aria-modal="true" aria-label="Draw IQ のはじめかた"><div class="bx">
+  <button class="x" type="button" aria-label="閉じる" onclick="closeLpWelcome()">×</button>
+  <div id="lpw-body"></div>
+</div></div>
+<script>
+(function(){
+  var G='<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.6 13.3l7.9 6.1C12.4 13.7 17.7 9.5 24 9.5z"/><path fill="#4285F4" d="M46.1 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.4c-.5 2.9-2.2 5.3-4.6 6.9l7.4 5.7c4.3-4 6.9-9.9 6.9-17.1z"/><path fill="#FBBC05" d="M10.5 28.6c-.5-1.4-.8-2.9-.8-4.6s.3-3.2.8-4.6l-7.9-6.1C1 16.5 0 20.1 0 24s1 7.5 2.6 10.7l7.9-6.1z"/><path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.4-5.7c-2.1 1.4-4.8 2.3-8.5 2.3-6.3 0-11.6-4.2-13.5-10l-7.9 6.1C6.6 42.6 14.6 48 24 48z"/></svg>';
+  var ua=navigator.userAgent||'';
+  function cu(){ return (typeof currentUser!=='undefined')?currentUser:null; }
+  function esc(t){ return String(t).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];}); }
+  window.diqInApp=function(){ return /Instagram|Barcelona|FBAN|FBAV|FB_IAB|Line\/|musical_ly|BytedanceWebview|TikTok|Twitter/i.test(ua); };
+  var isLp=false;
+  try{
+    var q=new URLSearchParams(location.search);
+    if(q.get('from')==='lp'){ isLp=true; sessionStorage.setItem('diq_from_lp','1');
+      q.delete('from'); var rest=q.toString(); history.replaceState({},'',location.pathname+(rest?'?'+rest:'')+location.hash); }
+    else if(sessionStorage.getItem('diq_from_lp')==='1'){ isLp=true; }
+  }catch(e){}
+  var el=document.getElementById('lpw'), body=document.getElementById('lpw-body'), busy=false;
+  var feat='<ul><li>動く作戦板・3Dアニメーション</li><li>試合スタッツ（Stat IQ）</li><li>映像タグ付け（Play IQ）</li></ul>';
+  var price='<div class="pr"><span class="t">14日間無料</span><span>その後 <b>¥980</b>/月</span><span style="width:100%;font-size:12px">Draw IQ・Stat IQ・Play IQ すべて込み</span></div>';
+  function render(step){
+    if(step==='inapp'){
+      var u=location.origin+'/?from=lp';
+      body.innerHTML='<div class="k">ご案内</div><h2>Safari か Chrome で<br>開いてください</h2>'+
+        '<p>Threads や Instagram の中のブラウザでは、Google の仕様でログインができません。</p>'+
+        '<ol><li>画面右上（または右下）の「…」をタップ</li><li>「ブラウザで開く」「外部ブラウザで開く」を選ぶ</li></ol>'+
+        '<p style="margin-bottom:8px">見つからない場合は、このアドレスをコピーして Safari に貼り付けてください。</p>'+
+        '<div class="url"><input id="lpw-u" readonly value="'+u+'" aria-label="Draw IQ のアドレス"><button type="button" id="lpw-copy">コピー</button></div>'+
+        '<button class="skip" type="button" onclick="closeLpWelcome()">ログインせずに作戦板を見てみる</button>';
+      document.getElementById('lpw-copy').onclick=function(){
+        var i=document.getElementById('lpw-u'),b=this;
+        var done=function(){ b.textContent='コピー済み'; };
+        if(navigator.clipboard&&navigator.clipboard.writeText){ navigator.clipboard.writeText(u).then(done,function(){ i.select(); try{document.execCommand('copy');done();}catch(e){} }); }
+        else { i.select(); try{document.execCommand('copy');done();}catch(e){} }
+      };
+      return;
+    }
+    if(step==='login'){
+      body.innerHTML='<div class="k">IQ Series ／ Draw IQ</div><h2>14日間、無料で<br>はじめましょう</h2>'+
+        '<p>Googleアカウントでログインすると、作った作戦がクラウドに保存され、iPadでもiPhoneでも同じデータを使えます。</p>'+
+        feat+price+
+        '<button class="go" type="button" id="lpw-login">'+G+'Googleでログインしてはじめる</button>'+
+        '<p class="sm">ログインのあと、無料トライアルの申し込み（カード登録）に進みます。トライアル中に解約すれば料金はかかりません。</p>'+
+        '<button class="skip" type="button" onclick="closeLpWelcome()">ログインせずに作戦板を見てみる</button>';
+      document.getElementById('lpw-login').onclick=doLogin;
+      return;
+    }
+    if(step==='trial'){
+      var u0=cu(),name=(u0&&u0.displayName)?esc(u0.displayName.split(' ')[0])+'さん、':'';
+      body.innerHTML='<div class="k">'+name+'ログインできました ／ あと1ステップ</div><h2>無料トライアルを<br>開始しましょう</h2>'+
+        '<p>カードを登録すると、すぐにすべての機能が使えます。最初の14日間は料金がかかりません。</p>'+
+        price+
+        '<button class="go" type="button" id="lpw-m">14日間無料ではじめる（月払い）</button>'+
+        '<div class="sub2"><button type="button" id="lpw-y">年払いにする<b>¥9,800/年</b></button></div>'+
+        '<p class="sm">15日目から選んだプランの料金がかかります。期間中に解約すれば0円です。解約は画面の「PRO」バッジからいつでもできます。※無料トライアルは初めての方が対象です。</p>'+
+        '<button class="skip" type="button" onclick="closeLpWelcome()">あとで（無料プランで使う）</button>';
+      document.getElementById('lpw-m').onclick=function(){ go(this,PRICE_MONTHLY); };
+      document.getElementById('lpw-y').onclick=function(){ go(this,PRICE_YEARLY); };
+    }
+  }
+  function go(btn,price){ if(busy) return; busy=true; btn.disabled=true; btn.textContent='決済ページを開いています…';
+    try{ sessionStorage.removeItem('diq_from_lp'); }catch(e){}
+    Promise.resolve(startCheckout(price)).finally(function(){ busy=false; btn.disabled=false; }); }
+  async function doLogin(){
+    if(window.diqInApp()){ render('inapp'); return; }
+    var b=document.getElementById('lpw-login'); b.disabled=true;
+    try{ await window._fbSignIn(); b.textContent='ログインしました。読み込み中…'; }
+    catch(e){ b.disabled=false; if(e&&e.code!=='auth/popup-closed-by-user') alert('ログインエラー: '+e.message); }
+  }
+  window.showLpWelcome=function(inapp){
+    if(_embedMode) return;
+    if(!inapp && isPro()) return;
+    render(inapp||(!cu()&&window.diqInApp())?'inapp':(cu()?'trial':'login'));
+    el.classList.add('on');
+  };
+  window.closeLpWelcome=function(){ el.classList.remove('on'); try{ sessionStorage.removeItem('diq_from_lp'); }catch(e){} };
+  // ログイン後（onFbAuthChange → checkSubscription のあと）に呼ばれる
+  window._lpAfterAuth=function(){
+    if(!isLp) return;
+    if(isPro()){ window.closeLpWelcome(); return; }
+    render('trial'); el.classList.add('on');
+  };
+  if(isLp && !(typeof _checkoutSuccess!=='undefined' && _checkoutSuccess)){
+    // ログイン済みかどうかが分かる前でも、まずはじめかたを出す
+    setTimeout(function(){ if(!cu()) window.showLpWelcome(); }, 400);
+  }
+})();
 </script>
 </body>
 </html>
