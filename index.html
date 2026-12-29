@@ -34,7 +34,7 @@
 if('serviceWorker' in navigator){
   // SW本体をBlobで生成・登録
   const swCode = `
-    const CACHE_NAME = 'draw-iq-v20';
+    const CACHE_NAME = 'draw-iq-v21';
     const PRECACHE = [
       './',
       './index.html',
@@ -1182,6 +1182,8 @@ function embedReplay(){
 //  （編集中の状態を失わないよう、ページ遷移はしない）
 // ═══════════════════════════════════════
 function open3DViewer(){
+  // 3Dアニメーションは Pro（サブスク）限定
+  if(!isPro()){ showUpgradeModal(); return; }
   if(!frames || frames.length===0){ alert('フレームがありません。先に「追加」ボタンでフレームを作成してください。'); return; }
   try{ if(typeof isPlaying!=='undefined' && isPlaying) togglePlay(); }catch(e){}
   const strip = f => { const c = JSON.parse(JSON.stringify(f)); delete c.thumbnail; delete c._hdThumb; return c; };
@@ -1303,6 +1305,8 @@ function updatePlanUI(){
     badge.textContent = userPlan==='pro' ? 'PRO' : 'FREE';
     badge.className = 'plan-badge ' + (userPlan==='pro' ? 'pro' : 'free');
   }
+  // 3Dボタン：無料プランでは鍵マークを付ける
+  document.querySelectorAll('[onclick="open3DViewer()"]').forEach(b=>{ b.textContent = userPlan==='pro' ? '3D' : '3D🔒'; });
   const manageLink = document.getElementById('manage-sub-link');
   if(manageLink){
     manageLink.style.display = (userPlan==='pro' && stripeCustomerId) ? 'block' : 'none';
@@ -6516,7 +6520,8 @@ initFrameReorder();
       <div style="margin-bottom:6px">✅ プレイ保存 <b>無制限</b></div>
 <div style="margin-bottom:6px">✅ フレーム数 <b>無制限</b></div>
 <div style="margin-bottom:6px">✅ GIF/動画 <b>出力</b></div>
-<div>✅ PDF出力</div>
+<div style="margin-bottom:6px">✅ PDF出力</div>
+<div>✅ <b>3Dアニメーション</b>（作戦をリアルな選手で再生・録画）</div>
     </div>
     <div style="display:flex;gap:10px;margin-bottom:10px">
       <button onclick="startCheckout(PRICE_MONTHLY)" style="flex:1;padding:14px 8px;border-radius:10px;border:2px solid var(--accent);background:transparent;color:var(--accent);font-size:14px;font-weight:700;cursor:pointer">
