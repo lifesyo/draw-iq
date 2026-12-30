@@ -1816,6 +1816,8 @@ function step(dt,noRender){
   if(!frames.length){ play=DEMO; frames=DEMO.frames; }
   await logoReady;
   try{ await loadModel(); await loadMocap(); }catch(e){ $('#title').firstChild.textContent='選手モデルを読み込めませんでした'; console.error(e); return; }
+  // 作戦板で隠している控え（6〜10番）は3Dにも出さない（作戦板と同じ扱い）
+  if(!play.showSubs) frames.forEach(f=>{ ['players','resultPlayers'].forEach(k=>{ if(Array.isArray(f[k])) f[k]=f[k].filter(p=>!p._sub); }); });
   setupMap(guessCourtMode(play.courtMode,frames));
   PLAY_FRAMES=frames; buildSegments(frames);
   $('#title').firstChild.textContent=play.name||'無題のプレー'; $('#src').textContent=src+' から読み込み';
